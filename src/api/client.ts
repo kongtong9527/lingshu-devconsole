@@ -1,4 +1,4 @@
-import type { PluginInfo, RunResponse, Action, UiPrompt } from '../types.js'
+import type { PluginInfo, RunResponse, Action, UiPrompt, PageEntry } from '../types.js'
 
 /** 浏览器通道形态：持久复用 vs 一次性即焚，缺省 persistent */
 export type BrowserMode = 'persistent' | 'ephemeral'
@@ -17,9 +17,9 @@ export async function run(opts: {
   options?: {
     page?: string
     category?: string
-    /** 页面通道：list 用任意列表页面 URL，透传进 PluginContext.url */
+    /** 页面通道：list/search 用任意列表页面 URL、explore 为探索页标识，透传进 `entry.url` */
     url?: string
-    /** 列表通道标识：原样透传进 PluginContext.channel */
+    /** 列表通道标识：原样透传进 `entry.channel` */
     channel?: string
     fixture?: string
     cursor?: string
@@ -32,6 +32,11 @@ export async function run(opts: {
      * （本次 run 内每次 getHtml 都新起即焚）。缺省不传即 persistent。
      */
     browserMode?: BrowserMode
+    /**
+     * 页面入口上下文：detail/reading/play 三类页面方法的上下文补丁，
+     * runtime 侧浅合并成 `PageEntry`（`url` 恒取 action 的 target）。缺省 = 只传 url。
+     */
+    entry?: PageEntry
   }
 }): Promise<RunResponse> {
   const res = await fetch('/api/run', {

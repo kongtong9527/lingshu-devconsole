@@ -7,6 +7,7 @@
 插件声明 `getAccountSchema()` 时，`PluginInfo.accountSchema` + `capabilities.account` 为真，结果面板出现「账号」tab（`ResultPanel.tsx`，与「设置」tab 同构）。
 
 - **`AccountPanel.tsx`** 渲染 `accountSchema.loginFields` 表单，收集值后调 `apiRun({ action: 'login', options: { inputs } })`，展示 `AccountLoginResult`（uid/username/message）或错误。
+- **图形验证码**：`accountSchema.captcha` 存在时，面板打开即 `apiRun({ action: 'captcha', options: { inputs } })` 取图（插件 `getAccountCaptcha`），渲染「图 + 刷新 + 输入框」；点刷新、登录失败自动重取（失败时清空答案，代际号防旧图晚到覆盖新图）。答案作为 `inputs[captcha.field]` 随 `login` 回传；`required` 缺省 true（未填禁用登录）。`captcha` 不进 RunBar 动作选择器。
 - **登录态持久化**：登录成功后，`AccountLoginResult` 按 plugin id 写入 `localStorage`（key `devconsole-account:<pluginId>`），重进账号 tab / 刷新后仍显示已登录账号；“退出登录”只清除宿主侧本地登录展示，不清理 server 共享 cookie jar。
 - **login 不进 RunBar 动作选择器**（`RunBar.ALL_ACTIONS` 排除 `'login'`）——它经「账号」tab 表单提交，同 `setting-action` 经「设置」tab 按钮，均非 run 按钮。
 - **共享 cookie jar**：server 侧 `plugin-service.ts` 持模块级 `sharedCookieStore`，每次 run 注入。登录写入的 session cookie 自动续到后续读取 run（见 `runtime/AGENTS.md`「cookie jar 跨 run 共享」）。

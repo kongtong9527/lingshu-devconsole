@@ -12,6 +12,9 @@ export type {
   ReadingPage,
   PlayLine,
   EpisodeItem,
+  ChapterItem,
+  ChapterPage,
+  JumpItem,
   PlayUrlResult,
   VideoQuality,
   CategoryNode,
@@ -20,10 +23,11 @@ export type {
   CategoryFilterDisplay,
   ExploreSection,
   ExploreFeed,
+  // 探索页分页信封：`getExplore` 也可回本信封 = 本页 sections + pagination
+  ExploreResult,
   TagItem,
   TagGroup,
   TagIndex,
-  TagContext,
   TagResult,
   Listing,
   PluginMeta,
@@ -37,9 +41,16 @@ export type {
   SettingActionResult,
   AccountField,
   AccountSchema,
+  AccountCaptchaSpec,
+  AccountCaptcha,
   AccountLoginResult,
   UiPrompt,
   UiButton,
+  // 页面入口上下文：三端唯一契约类型来自 runtime
+  PageEntry,
+  PageKind,
+  PageSource,
+  ClickOrigin,
 } from 'lingshu-runtime'
 import type { PluginMeta, HttpRecord, SettingField, AccountSchema } from 'lingshu-runtime'
 
@@ -81,6 +92,7 @@ export type Action =
   | 'tags'
   | 'setting-action'
   | 'login'
+  | 'captcha'
 
 /** 结果面板视图（setting/account 为插件表单，独立于运行结果） */
 export type ResultView = 'json' | 'preview' | 'requests' | 'settings' | 'account'

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, fireEvent } from '@testing-library/react'
 import { useStore } from '../../store.js'
 import ArticlePreview from '../ArticlePreview.js'
+import PreviewDispatcher from '../index.js'
 import ListPreview from '../ListPreview.js'
 import ReadingPagePreview from '../ReadingPagePreview.js'
 import CategoriesPreview from '../CategoriesPreview.js'
@@ -12,11 +13,12 @@ import BlockRenderer from '../BlockRenderer.js'
 import CardPreview from '../CardPreview.js'
 import LazyImage from '../LazyImage.js'
 import { toJumpPatch } from '../index.js'
+import { pageEntry, pageSource, stripClickFields, withEntry } from '../jump.js'
 import { run as apiRun } from '../../api/client.js'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ArticleDetail, ReadingPage, CategoryGroup, Listing, ContentBlock, PageJumpTarget, ExploreFeed, TagIndex, ListItem } from '../../types.js'
+import type { ArticleDetail, ReadingPage, CategoryGroup, Listing, ContentBlock, PageJumpTarget, ExploreFeed, TagIndex, ListItem, ChapterItem, JumpItem } from '../../types.js'
 import { caps } from '../../__tests__/fixtures.js'
 
 // 懒播放占位测试需要 mock apiRun；其余预览不直接调用它（store 由 runWith 接管）
@@ -49,8 +51,8 @@ describe('ArticlePreview', () => {
           algorithm: 'AES-128-CBC',
           padding: 'Pkcs7',
           encoding: 'Base64 ciphertext',
-          key: 'f5d965df75336270',
-          iv: '97b60394abc2fbe1',
+          key: '0123456789abcdef',
+          iv: 'fedcba9876543210',
         },
       },
       blocks: [
@@ -295,7 +297,16 @@ describe('ListPreview', () => {
     })
     render(<ListPreview />)
     fireEvent.click(screen.getByText('卡片A'))
-    expect(called).toEqual({ action: 'detail', target: 'http://a' })
+    // 入口对象：被点对象是整条 ListItem（剥 target/card），来源页是列表页
+    expect(called).toEqual({
+      action: 'detail',
+      target: 'http://a',
+      entry: {
+        url: 'http://a',
+        origin: { kind: 'list-item', value: { id: '1', title: '卡片A', url: 'http://a' } },
+        from: { kind: 'list' },
+      },
+    })
   })
 
   it('插件不支持 detail 时回退 reading', () => {
@@ -327,7 +338,15 @@ describe('ListPreview', () => {
     })
     render(<ListPreview />)
     fireEvent.click(screen.getByText('卡片B'))
-    expect(called).toEqual({ action: 'reading', target: 'http://b' })
+    expect(called).toEqual({
+      action: 'reading',
+      target: 'http://b',
+      entry: {
+        url: 'http://b',
+        origin: { kind: 'list-item', value: { id: '1', title: '卡片B', url: 'http://b' } },
+        from: { kind: 'list' },
+      },
+    })
   })
 
   it('条目带 target 时优先结构化跳转（递归列表 target.list.url）', () => {
@@ -346,8 +365,70 @@ describe('ListPreview', () => {
     })
     render(<ListPreview />)
     fireEvent.click(screen.getByText('合集A'))
+    // URL 型点击（合集/递归列表）也带入口对象：被点对象 + 来源页；
+    // url/category/page 仍由 store 平铺字段交给 runtime 合成，entry 里不重复
     expect(called).toEqual({
-      action: 'list', url: 'http://x/moviesets/chengrendongman', category: '', target: '', page: '1',
+      action: 'list',
+      url: 'http://x/moviesets/chengrendongman',
+      category: '',
+      target: '',
+      page: '1',
+      entry: {
+        origin: {
+          kind: 'list-item',
+          // target 已剥掉，其余原样
+          value: { id: '1', title: '合集A', url: 'http://x/collection/1' },
+        },
+        from: { kind: 'list' },
+      },
+    })
+  })
+
+  it('列表点击的入口对象剥掉 target 与 card，metadata 原样带回（传输细则）', () => {
+    let called: Record<string, unknown> | null = null
+    useStore.setState({ runWith: async (patch) => { called = patch } })
+    useStore.setState({
+      plugins: [{ id: 'p', name: 'P', version: '1', capabilities: caps({ list: true, detail: true }) }],
+      selected: { ...baseSelected, url: 'http://x/studio/room/1' },
+      listItems: [{
+        id: '1',
+        title: '条目A',
+        url: 'http://a',
+        metadata: { media: { videoKey: 'k1' } },
+        target: { action: 'detail', url: 'http://a' },
+        // 非法卡直接走 shouldFallbackCard → 老行渲染，点击仍是整卡冒泡
+        card: { version: 1, root: { type: '不存在的根' } } as never,
+      }],
+    })
+    render(<ListPreview />)
+    fireEvent.click(screen.getByText('条目A'))
+    expect(called).toEqual({
+      action: 'detail',
+      target: 'http://a',
+      entry: {
+        url: 'http://a',
+        // target 与 card 都剥掉；metadata 原样保留
+        origin: { kind: 'list-item', value: { id: '1', title: '条目A', url: 'http://a', metadata: { media: { videoKey: 'k1' } } } },
+        // 来源页摘要：kind=list，页面通道的 url 就是本页地址
+        from: { kind: 'list', url: 'http://x/studio/room/1' },
+      },
+    })
+  })
+
+  it('搜索结果列表的来源页是 search（不是 list），入口对象照带', () => {
+    let called: Record<string, unknown> | null = null
+    useStore.setState({ runWith: async (patch) => { called = patch } })
+    useStore.setState({
+      plugins: [{ id: 'p', name: 'P', version: '1', capabilities: caps({ list: true, detail: true }) }],
+      selected: { ...baseSelected, action: 'search', target: '关键词' },
+      listItems: [{ id: '1', title: '搜索结果A', url: 'http://a' }],
+    })
+    render(<ListPreview />)
+    fireEvent.click(screen.getByText('搜索结果A'))
+    expect(called).toMatchObject({
+      action: 'detail',
+      target: 'http://a',
+      entry: { from: { kind: 'search' }, origin: { kind: 'list-item' } },
     })
   })
 
@@ -557,8 +638,8 @@ describe('CardPreview image 填充方式与定比（resizeMode / aspect，与 iO
 })
 
 describe('BlockRenderer link 块', () => {
-  it('link 带 target 且传入 onLinkClick 时，点击触发内部导航回调', () => {
-    let clicked: { url: string; target: PageJumpTarget } | null = null
+  it('link 带 target 且传入 onLinkClick 时，点击交回该块本体（origin.kind=block）', () => {
+    let clicked: ContentBlock | null = null
     const block: ContentBlock = {
       type: 'link',
       content: '作者：张三',
@@ -569,14 +650,11 @@ describe('BlockRenderer link 块', () => {
       <BlockRenderer
         block={block}
         onJumpJson={() => {}}
-        onLinkClick={(url, target) => { clicked = { url, target } }}
+        onLinkClick={(next) => { clicked = next }}
       />,
     )
     fireEvent.click(screen.getByText('作者：张三'))
-    expect(clicked).toEqual({
-      url: 'http://s/artist/张三',
-      target: { action: 'list', url: 'http://s/artist/张三' },
-    })
+    expect(clicked).toEqual(block)
   })
 
   it('link 无 target 时仍渲染为外链', () => {
@@ -608,12 +686,13 @@ describe('BlockRenderer link 块', () => {
 })
 
 describe('BlockRenderer chapter 块', () => {
-  it('传入 onChapterClick 时，点击章节触发阅读回调', () => {
-    let clicked: string | null = null
-    const block: ContentBlock = { type: 'chapter', content: [{ title: '第1话', url: 'http://c/1' }] }
-    render(<BlockRenderer block={block} onJumpJson={() => {}} onChapterClick={(url) => { clicked = url }} />)
+  it('传入 onChapterClick 时，点击章节交回章节本体（origin.kind=chapter）', () => {
+    let clicked: ChapterItem | null = null
+    const chapter: ChapterItem = { title: '第1话', url: 'http://c/1', metadata: { cid: '9' } }
+    const block: ContentBlock = { type: 'chapter', content: [chapter] }
+    render(<BlockRenderer block={block} onJumpJson={() => {}} onChapterClick={(next) => { clicked = next }} />)
     fireEvent.click(screen.getByText('第1话'))
-    expect(clicked).toBe('http://c/1')
+    expect(clicked).toEqual(chapter)
   })
 
   it('未传 onChapterClick 时，章节渲染为外链', () => {
@@ -647,10 +726,17 @@ describe('BlockRenderer video 懒播放占位', () => {
     expect(screen.getByText(/解析播放（video_site_a）/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /解析播放/ }))
+    // 入口对象：被点对象是该 video 块本体（target 剥掉），metadata 原样带上
     expect(apiRun).toHaveBeenCalledWith({
       pluginId: 'p',
       action: 'play',
       target: 'http://x/comic/index/detail?video_key=a',
+      options: {
+        entry: {
+          url: 'http://x/comic/index/detail?video_key=a',
+          origin: { kind: 'block', value: { type: 'video', platform: 'video_site_a' } },
+        },
+      },
     })
 
     // 解析完成（mock 立即 resolve）：就地渲染 <video>
@@ -697,6 +783,16 @@ describe('BlockRenderer video 懒播放占位', () => {
       pluginId: 'p',
       action: 'play',
       target: 'https://www.bilibili.com/video/BV1abc',
+      options: {
+        entry: {
+          url: 'https://www.bilibili.com/video/BV1abc',
+          // url 与 target 都在剥除范围之外保留？——只剥 target/card，url 是对象自身的地址
+          origin: {
+            kind: 'block',
+            value: { type: 'video', url: 'https://www.bilibili.com/video/BV1abc', platform: 'bilibili' },
+          },
+        },
+      },
     })
 
     // 解析完成（mock 立即 resolve）：就地渲染 <video>，避免未包裹的 state 更新警告
@@ -722,6 +818,48 @@ describe('BlockRenderer episodes 块', () => {
     // 未提供 pluginId：点击剧集停在「选择剧集开始播放」提示，不发起 play 请求
     fireEvent.click(screen.getByRole('button', { name: '1' }))
     expect(screen.getByText(/选择剧集开始播放/)).toBeTruthy()
+  })
+
+  it('点剧集：play 请求带 episode 入口对象（origin.kind=episode、from 由详情页透传）', () => {
+    vi.mocked(apiRun).mockResolvedValue({
+      ok: true,
+      data: { url: 'http://x/a.m3u8' },
+      durationMs: 1,
+    } as never)
+    const block = {
+      type: 'episodes',
+      lines: [{
+        name: '线路A',
+        episodes: [{
+          title: '1',
+          url: 'http://x/play/1.html',
+          target: { action: 'play', url: 'http://x/play/1.html' },
+          metadata: { epId: 'e1' },
+        }],
+      }],
+    } satisfies ContentBlock
+    render(
+      <BlockRenderer
+        block={block}
+        onJumpJson={vi.fn()}
+        pluginId="p"
+        from={{ kind: 'detail', url: 'http://x/detail/1', title: '作品A' }}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    expect(apiRun).toHaveBeenCalledWith({
+      pluginId: 'p',
+      action: 'play',
+      target: 'http://x/play/1.html',
+      options: {
+        entry: {
+          url: 'http://x/play/1.html',
+          // 剥 target，metadata 原样
+          origin: { kind: 'episode', value: { title: '1', url: 'http://x/play/1.html', metadata: { epId: 'e1' } } },
+          from: { kind: 'detail', url: 'http://x/detail/1', title: '作品A' },
+        },
+      },
+    })
   })
 
   it('切换线路后只显示当前线路的剧集', () => {
@@ -782,6 +920,70 @@ describe('BlockRenderer chapter 块封面', () => {
     render(<BlockRenderer block={plain} onJumpJson={vi.fn()} />)
     expect(document.querySelector('.pv-chapter-list.has-cover')).toBeNull()
   })
+
+  it('渲染章节子标题与封面四角角标（2026-11）', () => {
+    const block = {
+      type: 'chapter',
+      content: [
+        {
+          title: '第1話 相性讨伐 1',
+          subtitle: '55P，2026-02-20',
+          url: 'http://x/r/1',
+          coverUrl: 'http://x/cover/1.jpg',
+          badges: { topLeft: '第1話', bottomRight: '55P' },
+        },
+      ],
+    } satisfies ContentBlock
+    render(<BlockRenderer block={block} onJumpJson={vi.fn()} />)
+    expect(screen.getByText('55P，2026-02-20')).toBeTruthy()
+    const badges = Array.from(document.querySelectorAll('.pv-chapter-badge')).map((el) => el.textContent)
+    expect(badges).toEqual(['第1話', '55P'])
+    expect(document.querySelector('.pv-chapter-badge--topLeft')).toBeTruthy()
+    expect(document.querySelector('.pv-chapter-badge--bottomRight')).toBeTruthy()
+  })
+
+  it('点「加载下一页」以 next.url 调 detail，只追加返回的 chapter 块并采用新 next', async () => {
+    vi.mocked(apiRun).mockResolvedValueOnce({
+      ok: true,
+      data: {
+        title: '第2页',
+        sourceName: '来源',
+        sourceUrl: 'http://x/page/2',
+        blocks: [
+          {
+            type: 'chapter',
+            content: [
+              { title: '第1话', url: 'http://x/r/1' }, // 与已显示条目重复：按 url 去重
+              { title: '第3话', url: 'http://x/r/3' },
+            ],
+            next: { url: 'http://x/page/3' },
+          },
+        ],
+      },
+      durationMs: 1,
+    } as never)
+    const block = {
+      type: 'chapter',
+      content: [
+        { title: '第1话', url: 'http://x/r/1' },
+        { title: '第2话', url: 'http://x/r/2' },
+      ],
+      next: { url: 'http://x/page/2', label: '载入下一页（2/3）' },
+    } satisfies ContentBlock
+    render(<BlockRenderer block={block} onJumpJson={vi.fn()} pluginId="p" />)
+
+    fireEvent.click(screen.getByRole('button', { name: '载入下一页（2/3）' }))
+    expect(await screen.findByText('第3话')).toBeTruthy()
+    expect(screen.getAllByText('第1话')).toHaveLength(1)
+    expect(apiRun).toHaveBeenCalledWith({
+      pluginId: 'p',
+      action: 'detail',
+      target: 'http://x/page/2',
+      options: { entry: { url: 'http://x/page/2' } },
+    })
+    // 新 next 替换旧按钮文案
+    expect(screen.getByRole('button', { name: '加载下一页' })).toBeTruthy()
+  })
 })
 
 describe('BlockRenderer 新增块', () => {
@@ -824,24 +1026,28 @@ describe('BlockRenderer 新增块', () => {
   })
 
   it('tags 块传入 onTagClick 时，点击标签触发回调（不跳外站）', () => {
-    let clicked: string | null = null
+    let clicked: JumpItem | null = null
     const tagsBlock = {
       type: 'tags',
-      content: [{ name: '美乳巨乳', url: 'https://short_site_b.com/short/label_related_list/x?label=x' }],
+      content: [{ name: '美乳巨乳', url: 'https://short_site_b.com/short/label_related_list/x?label=x', metadata: { labelId: 'x' } }],
     } satisfies ContentBlock
 
     render(
       <BlockRenderer
         block={tagsBlock}
         onJumpJson={vi.fn()}
-        onTagClick={(url) => {
-          clicked = url
+        onTagClick={(item) => {
+          clicked = item
         }}
       />,
     )
 
     fireEvent.click(screen.getByRole('button', { name: '美乳巨乳' }))
-    expect(clicked).toBe('https://short_site_b.com/short/label_related_list/x?label=x')
+    expect(clicked).toEqual({
+      name: '美乳巨乳',
+      url: 'https://short_site_b.com/short/label_related_list/x?label=x',
+      metadata: { labelId: 'x' },
+    })
     // 不应渲染为外链
     expect(screen.queryByRole('link', { name: '美乳巨乳' })).toBeNull()
   })
@@ -884,24 +1090,28 @@ describe('BlockRenderer 新增块', () => {
   })
 
   it('recommendations 块传入 onDetailClick 时，点击推荐项触发回调（不跳外站）', () => {
-    let clicked: string | null = null
+    let clicked: JumpItem | null = null
     const recommendationsBlock = {
       type: 'recommendations',
-      content: [{ title: '推荐A', url: 'https://short_site_b.com/short/abc' }],
+      content: [{ title: '推荐A', url: 'https://short_site_b.com/short/abc', metadata: { seriesId: '7' } }],
     } satisfies ContentBlock
 
     render(
       <BlockRenderer
         block={recommendationsBlock}
         onJumpJson={vi.fn()}
-        onDetailClick={(url) => {
-          clicked = url
+        onDetailClick={(item) => {
+          clicked = item
         }}
       />,
     )
 
     fireEvent.click(screen.getByRole('button', { name: '查看 推荐A' }))
-    expect(clicked).toBe('https://short_site_b.com/short/abc')
+    expect(clicked).toEqual({
+      title: '推荐A',
+      url: 'https://short_site_b.com/short/abc',
+      metadata: { seriesId: '7' },
+    })
     expect(screen.queryByRole('link', { name: '推荐A' })).toBeNull()
   })
 
@@ -926,8 +1136,8 @@ describe('BlockRenderer 新增块', () => {
     expect(screen.getByRole('heading', { name: '推荐' })).toBeTruthy()
   })
 
-  it('recommendations 块带 viewMore 时渲染「更多」，点击回调收到该 PageJumpTarget', () => {
-    const received = { value: null as PageJumpTarget | null }
+  it('recommendations 块带 viewMore 时渲染「更多」，点击交回该块本体（origin.kind=block）', () => {
+    const received = { value: null as ContentBlock | null }
     const block = {
       type: 'recommendations',
       title: '相关推荐',
@@ -939,11 +1149,14 @@ describe('BlockRenderer 新增块', () => {
       <BlockRenderer
         block={block}
         onJumpJson={vi.fn()}
-        onViewMoreClick={(target: PageJumpTarget) => { received.value = target }}
+        onViewMoreClick={(next) => { received.value = next }}
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: '更多' }))
-    expect(received.value).toEqual({ action: 'list', category: 'sort=hot' })
+    expect(received.value).toEqual(block)
+    expect(received.value?.type === 'recommendations' ? received.value.viewMore : null).toEqual({
+      action: 'list', category: 'sort=hot',
+    })
   })
 
   it('recommendations 块无 viewMore 时不渲染「更多」（即便带 title）', () => {
@@ -1477,8 +1690,8 @@ describe('toJumpPatch（PageJumpTarget → Selected patch）', () => {
 })
 
 describe('BlockRenderer 结构化 target 透传', () => {
-  it('tags 块带 target 时回调收到 target', () => {
-    const received = { value: null as { url: string; target?: PageJumpTarget } | null }
+  it('tags 块带 target 时回调收到带 target 的行本体', () => {
+    const received = { value: null as JumpItem | null }
     const block = {
       type: 'tags',
       content: [{ name: '动作', url: 'http://x/tag', target: { action: 'search', query: 'action' } }],
@@ -1487,15 +1700,16 @@ describe('BlockRenderer 结构化 target 透传', () => {
       <BlockRenderer
         block={block}
         onJumpJson={vi.fn()}
-        onTagClick={(url: string, target?: PageJumpTarget) => { received.value = { url, target } }}
+        onTagClick={(item) => { received.value = item }}
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: '动作' }))
+    expect(received.value?.url).toBe('http://x/tag')
     expect(received.value?.target).toEqual({ action: 'search', query: 'action' })
   })
 
-  it('recommendations 块带 target 时回调收到 target', () => {
-    const received = { value: null as { url: string; target?: PageJumpTarget } | null }
+  it('recommendations 块带 target 时回调收到带 target 的行本体', () => {
+    const received = { value: null as JumpItem | null }
     const block = {
       type: 'recommendations',
       content: [{ title: '推荐A', url: 'http://x/1', target: { action: 'detail', url: 'http://x/1' } }],
@@ -1504,15 +1718,16 @@ describe('BlockRenderer 结构化 target 透传', () => {
       <BlockRenderer
         block={block}
         onJumpJson={vi.fn()}
-        onDetailClick={(url: string, target?: PageJumpTarget) => { received.value = { url, target } }}
+        onDetailClick={(item) => { received.value = item }}
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: '查看 推荐A' }))
+    expect(received.value?.url).toBe('http://x/1')
     expect(received.value?.target).toEqual({ action: 'detail', url: 'http://x/1' })
   })
 
-  it('chapter 块带 target 时回调收到 target', () => {
-    const received = { value: null as { url: string; target?: PageJumpTarget } | null }
+  it('chapter 块带 target 时回调收到带 target 的章节本体', () => {
+    const received = { value: null as ChapterItem | null }
     const block = {
       type: 'chapter',
       content: [{ title: '第1话', url: 'http://c/1', target: { action: 'reading', url: 'http://c/1' } }],
@@ -1521,10 +1736,11 @@ describe('BlockRenderer 结构化 target 透传', () => {
       <BlockRenderer
         block={block}
         onJumpJson={vi.fn()}
-        onChapterClick={(url: string, target?: PageJumpTarget) => { received.value = { url, target } }}
+        onChapterClick={(chapter) => { received.value = chapter }}
       />,
     )
     fireEvent.click(screen.getByText('第1话'))
+    expect(received.value?.url).toBe('http://c/1')
     expect(received.value?.target).toEqual({ action: 'reading', url: 'http://c/1' })
   })
 })
@@ -1545,14 +1761,23 @@ describe('ExplorePreview', () => {
       runWith: async (patch) => { called = patch },
     })
     const feed: ExploreFeed = [
-      { title: '热门', items: [{ id: '1', title: '作品A', url: 'http://x/a' }] },
-      { title: '最新', items: [{ id: '2', title: '作品B', url: 'http://x/b' }] },
+      { groupName: '热门', title: '热门', items: [{ id: '1', title: '作品A', url: 'http://x/a' }] },
+      { groupName: '最新', title: '最新', items: [{ id: '2', title: '作品B', url: 'http://x/b' }] },
     ]
     render(<ExplorePreview data={feed} />)
     expect(screen.getByText('热门')).toBeTruthy()
     expect(screen.getByText('最新')).toBeTruthy()
     fireEvent.click(screen.getByText('作品A'))
-    expect(called).toEqual({ action: 'detail', target: 'http://x/a' })
+    // 发现页条目同样是 ListItem：入口对象按 list-item 回传，来源页是 explore
+    expect(called).toEqual({
+      action: 'detail',
+      target: 'http://x/a',
+      entry: {
+        url: 'http://x/a',
+        origin: { kind: 'list-item', value: { id: '1', title: '作品A', url: 'http://x/a' } },
+        from: { kind: 'explore' },
+      },
+    })
   })
 
   it('viewMore 按钮用 PageJumpTarget 驱动跳转', () => {
@@ -1571,6 +1796,7 @@ describe('ExplorePreview', () => {
     })
     const feed: ExploreFeed = [
       {
+        groupName: '热门',
         title: '热门',
         items: [{ id: '1', title: '作品A', url: 'http://x/a' }],
         viewMore: { action: 'list', category: 'sort=hot' },
@@ -1616,12 +1842,251 @@ describe('TagsPreview', () => {
     render(<TagsPreview data={data} />)
     expect(screen.getByText('黑')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /打开标签 黑絲/ }))
-    expect(called).toMatchObject({ action: 'list', url: 'https://www.kvs_site_b.net/tags/hei-si/' })
+    // 点标签进列表 = URL 型点击：被点行（row，target 剥掉）与来源页（tags）随 entry 交给插件
+    expect(called).toMatchObject({
+      action: 'list',
+      url: 'https://www.kvs_site_b.net/tags/hei-si/',
+      entry: {
+        origin: { kind: 'row', value: { name: '黑絲', url: 'https://www.kvs_site_b.net/tags/hei-si/', count: 229 } },
+        from: { kind: 'tags' },
+      },
+    })
   })
 
   it('空索引渲染空态', () => {
     useStore.setState({ selected: baseSelected, runWith: async () => {} })
     render(<TagsPreview data={[]} />)
     expect(screen.getByText(/无标签索引内容/)).toBeTruthy()
+  })
+})
+
+describe('页面入口辅助', () => {
+  it('stripClickFields 剥掉 target 与 card、metadata 原样保留', () => {
+    const item: ListItem = {
+      id: '1',
+      title: '条目',
+      url: 'http://a',
+      metadata: { media: { videoKey: 'k' } },
+      target: { action: 'detail', url: 'http://a' },
+      card: { version: 1, root: { type: '不存在的根' } } as never,
+    }
+    expect(stripClickFields(item)).toEqual({
+      id: '1',
+      title: '条目',
+      url: 'http://a',
+      metadata: { media: { videoKey: 'k' } },
+    })
+  })
+
+  it('pageEntry/pageSource 只带宿主持有的字段（缺省即无上下文）', () => {
+    expect(pageEntry('http://a')).toEqual({ url: 'http://a' })
+    expect(pageSource('list')).toEqual({ kind: 'list' })
+    expect(
+      pageEntry('http://a', { kind: 'episode', value: { title: '1', url: 'http://a' } }, pageSource('detail', 'http://d', '作品A')),
+    ).toEqual({
+      url: 'http://a',
+      origin: { kind: 'episode', value: { title: '1', url: 'http://a' } },
+      from: { kind: 'detail', url: 'http://d', title: '作品A' },
+    })
+  })
+
+  it('withEntry 覆盖七个入口：页面入口带 url，列表侧四入口只补 origin/from', () => {
+    const from = pageSource('list')
+    // 页面入口：entry.url = 本次跳转目标
+    expect(withEntry({ action: 'detail', target: 'http://a' }, { from })).toEqual({
+      action: 'detail',
+      target: 'http://a',
+      entry: { url: 'http://a', from: { kind: 'list' } },
+    })
+    // 列表侧四入口：不塞 url，交给 runtime 用平铺字段合成
+    const origin = { kind: 'list-item' as const, value: { id: '1', title: '条目', url: 'http://a' } }
+    for (const action of ['list', 'search', 'explore', 'tags'] as const) {
+      expect(withEntry({ action, target: '' }, { origin, from })).toEqual({
+        action,
+        target: '',
+        entry: { origin, from: { kind: 'list' } },
+      })
+    }
+    // 无可带上下文 → 不挂（空 entry 会让「宿主给了上下文」失真）
+    expect(withEntry({ action: 'tags', target: '' }, {})).toEqual({ action: 'tags', target: '' })
+    // categories / listings 零参，不在七入口内
+    expect(withEntry({ action: 'categories', target: '' }, { from })).toEqual({ action: 'categories', target: '' })
+  })
+
+  it('withEntry 无 target 时不挂（空入口比缺入口更坏）', () => {
+    expect(withEntry({ action: 'detail', target: '' }, { from: pageSource('list') })).toEqual({
+      action: 'detail', target: '',
+    })
+  })
+})
+
+describe('PreviewDispatcher 页面入口上下文', () => {
+  const detailData = (blocks: ContentBlock[]): ArticleDetail => ({
+    title: '作品A',
+    sourceName: '测试站',
+    sourceUrl: 'http://x',
+    blocks,
+  })
+
+  function renderDetail(blocks: ContentBlock[], capabilities = caps({ detail: true, reading: true })) {
+    useStore.setState({
+      plugins: [{ id: 'p', name: 'P', version: '1', capabilities }],
+      selected: { ...baseSelected, action: 'detail', target: 'http://x/detail/1' },
+      result: { ok: true, durationMs: 1, data: detailData(blocks) },
+    })
+    let called: Record<string, unknown> | null = null
+    useStore.setState({ runWith: async (patch) => { called = patch } })
+    const view = render(<PreviewDispatcher />)
+    return { called: () => called, view }
+  }
+
+  it('章节点击：reading 跳转带 chapter 入口对象 + 详情页来源摘要', () => {
+    const { called } = renderDetail([
+      { type: 'chapter', content: [{ title: '第1话', url: 'http://x/read/1', metadata: { cid: 'c1' } }] },
+    ])
+    fireEvent.click(screen.getByText('第1话'))
+    expect(called()).toEqual({
+      action: 'reading',
+      target: 'http://x/read/1',
+      entry: {
+        url: 'http://x/read/1',
+        origin: { kind: 'chapter', value: { title: '第1话', url: 'http://x/read/1', metadata: { cid: 'c1' } } },
+        from: { kind: 'detail', url: 'http://x/detail/1', title: '作品A' },
+      },
+    })
+  })
+
+  it('推荐行点击：detail 跳转带 row 入口对象', () => {
+    const { called } = renderDetail([
+      { type: 'recommendations', content: [{ title: '推荐A', url: 'http://x/2', metadata: { series: 7 } }] },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: '查看 推荐A' }))
+    expect(called()).toEqual({
+      action: 'detail',
+      target: 'http://x/2',
+      entry: {
+        url: 'http://x/2',
+        origin: { kind: 'row', value: { title: '推荐A', url: 'http://x/2', metadata: { series: 7 } } },
+        from: { kind: 'detail', url: 'http://x/detail/1', title: '作品A' },
+      },
+    })
+  })
+
+  it('标签行点击：回退为分类列表跳转，同样带 row 入口对象（七入口）', () => {
+    const { called } = renderDetail([
+      { type: 'tags', content: [{ name: '标签A', url: 'http://x/tag?a=1', metadata: { labelId: '1' } }] },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: '标签A' }))
+    expect(called()).toEqual({
+      action: 'list',
+      category: 'a=1',
+      target: '',
+      page: '1',
+      entry: {
+        origin: { kind: 'row', value: { name: '标签A', url: 'http://x/tag?a=1', metadata: { labelId: '1' } } },
+        from: { kind: 'detail', url: 'http://x/detail/1', title: '作品A' },
+      },
+    })
+  })
+
+  it('link 块点击：跳转带 block 入口对象（该 link 块本体）', () => {
+    const link: ContentBlock = {
+      type: 'link',
+      content: '阅读原著',
+      url: 'http://x/novel/1',
+      target: { action: 'reading', url: 'http://x/novel/1' },
+      metadata: { nid: 9 },
+    }
+    const { called } = renderDetail([link])
+    fireEvent.click(screen.getByText('阅读原著'))
+    expect(called()).toEqual({
+      action: 'reading',
+      target: 'http://x/novel/1',
+      entry: {
+        url: 'http://x/novel/1',
+        origin: { kind: 'block', value: { type: 'link', content: '阅读原著', url: 'http://x/novel/1', metadata: { nid: 9 } } },
+        from: { kind: 'detail', url: 'http://x/detail/1', title: '作品A' },
+      },
+    })
+  })
+
+  it('推荐块级「更多」：跳转带 block 入口对象（整个 recommendations 块，剥 target/viewMore）', () => {
+    const rec: ContentBlock = {
+      type: 'recommendations',
+      title: '相关推荐',
+      content: [{ title: '推荐A', url: 'http://x/a' }],
+      viewMore: { action: 'detail', url: 'http://x/more' },
+    }
+    const { called } = renderDetail([rec])
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
+    expect(called()).toEqual({
+      action: 'detail',
+      target: 'http://x/more',
+      entry: {
+        url: 'http://x/more',
+        origin: {
+          kind: 'block',
+          // 契约只剥 `target`/`card`：recommendations 块没有 target 字段，viewMore 属块内容原样保留
+          value: {
+            type: 'recommendations',
+            title: '相关推荐',
+            content: [{ title: '推荐A', url: 'http://x/a' }],
+            viewMore: { action: 'detail', url: 'http://x/more' },
+          },
+        },
+        from: { kind: 'detail', url: 'http://x/detail/1', title: '作品A' },
+      },
+    })
+  })
+
+  it('URL 型点击：推荐块「更多」指向列表 target 时，entry 带 block 入口对象 + 详情来源页', () => {
+    const rec: ContentBlock = {
+      type: 'recommendations',
+      title: '相关推荐',
+      content: [{ title: '推荐A', url: 'http://x/a' }],
+      viewMore: { action: 'list', url: 'http://x/list/hot', category: 'sort=hot' },
+    }
+    const { called } = renderDetail([rec])
+    fireEvent.click(screen.getByRole('button', { name: '更多' }))
+    const patch = called() as Record<string, unknown>
+    expect(patch.action).toBe('list')
+    expect(patch.url).toBe('http://x/list/hot')
+    // 列表侧入口的 url/category 由 runtime 用平铺字段合成，entry 只带 origin/from
+    expect(patch.entry).toEqual({
+      origin: {
+        kind: 'block',
+        value: {
+          type: 'recommendations',
+          title: '相关推荐',
+          content: [{ title: '推荐A', url: 'http://x/a' }],
+          viewMore: { action: 'list', url: 'http://x/list/hot', category: 'sort=hot' },
+        },
+      },
+      from: { kind: 'detail', url: 'http://x/detail/1', title: '作品A' },
+    })
+  })
+
+  it('阅读页下一话：from 为当前阅读页（kind=reading，带本页 url 与标题），无 origin', () => {
+    useStore.setState({
+      plugins: [{ id: 'p', name: 'P', version: '1', capabilities: caps({ reading: true }) }],
+      selected: { ...baseSelected, action: 'reading', target: 'http://x/read/1' },
+      result: {
+        ok: true,
+        durationMs: 1,
+        data: { title: '第1话', sourceName: '测试站', sourceUrl: 'http://x', nextUrl: 'http://x/read/2' } as ReadingPage,
+      },
+    })
+    let called: Record<string, unknown> | null = null
+    useStore.setState({ runWith: async (patch) => { called = patch } })
+    render(<PreviewDispatcher />)
+    fireEvent.click(screen.getByRole('button', { name: /下一话/ }))
+    expect(called).toEqual({
+      action: 'reading',
+      target: 'http://x/read/2',
+      entry: {
+        url: 'http://x/read/2',
+        from: { kind: 'reading', url: 'http://x/read/1', title: '第1话' },
+      },
+    })
   })
 })

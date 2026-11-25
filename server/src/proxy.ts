@@ -33,6 +33,10 @@ export interface ImageEncryptionConfig {
   encoding?: string
   key: string
   iv: string
+  /** `algorithm: 'XOR'` 专用：只对前 N 字节按 key 循环异或（0/缺省 = 全量） */
+  prefixBytes?: number
+  /** AES-CBC/CFB/OFB 专用：IV 取自密文前 N 字节，其余字节为 AES 密文（0/缺省 = 用 iv 字段） */
+  ivPrefixBytes?: number
 }
 
 export interface ProxyOptions {
@@ -79,8 +83,30 @@ function unpadPKCS7(data: Buffer): Buffer {
   return data.subarray(0, data.length - padLen)
 }
 
+/**
+ * 前缀异或解混淆（镜像 iOS `ImageDecryptor.xorPrefix`）：前 `prefixBytes` 字节与 key 字节
+ * 循环异或，其余原样；`prefixBytes <= 0` 或超长时按全量异或。
+ * 站点只打乱图片头（JPEG 前三字节即魔法头），整图仍是同一份明文。
+ */
+function xorPrefix(data: Buffer, key: string, prefixBytes: number): Buffer {
+  const keyBytes = Buffer.from(key, 'utf8')
+  if (keyBytes.length === 0) throw new Error('XOR 的 key 不能为空')
+  if (data.length === 0) return data
+  const out = Buffer.from(data)
+  const limit = prefixBytes > 0 && prefixBytes < out.length ? prefixBytes : out.length
+  for (let i = 0; i < limit; i++) {
+    out[i] ^= keyBytes[i % keyBytes.length]
+  }
+  return out
+}
+
 function decryptImage(body: Buffer, config: ImageEncryptionConfig): Buffer {
   const algorithm = config.algorithm?.toUpperCase()
+
+  // XOR 前缀解混淆：只打乱图片头（前 N 字节）的站（community_site_a 图床头 100 字节）。
+  if (algorithm === 'XOR') {
+    return xorPrefix(body, config.key, config.prefixBytes ?? 0)
+  }
 
   // AES 族：AES-{128|192|256}-{ECB|CBC|CFB|OFB}
   const aesMatch = algorithm?.match(/^AES-(128|192|256)-(ECB|CBC|CFB|OFB)$/)
@@ -101,11 +127,29 @@ function decryptImage(body: Buffer, config: ImageEncryptionConfig): Buffer {
     throw new Error(`AES-${bits} 的 key 必须是 ${keyLen} 字节，收到 ${key.length} 字节`)
   }
 
+  // IV 前置型（video_site_l）：密文前 ivPrefixBytes 字节是 IV，其余字节才是 AES 密文
+  let payload = body
+  let prefixIv: Buffer | undefined
+  const ivPrefixBytes = config.ivPrefixBytes ?? 0
+  if (ivPrefixBytes > 0) {
+    if (mode === 'ECB') throw new Error('ECB 模式不支持 ivPrefixBytes')
+    if (payload.length <= ivPrefixBytes) {
+      throw new Error(`密文长度 ${payload.length} 不足 IV 前缀 ${ivPrefixBytes} 字节`)
+    }
+    prefixIv = payload.subarray(0, ivPrefixBytes)
+    payload = payload.subarray(ivPrefixBytes)
+    if (prefixIv.length < 16) {
+      prefixIv = Buffer.concat([prefixIv, Buffer.alloc(16 - prefixIv.length)])
+    } else if (prefixIv.length > 16) {
+      throw new Error(`ivPrefixBytes 最多 16 字节，收到 ${ivPrefixBytes} 字节`)
+    }
+  }
+
   // ECB：无 IV
   if (mode === 'ECB') {
     const decipher = createDecipheriv(`aes-${bits}-ecb`, key, null as any)
     decipher.setAutoPadding(false)
-    let decrypted: Buffer = Buffer.concat([decipher.update(body), decipher.final()])
+    let decrypted: Buffer = Buffer.concat([decipher.update(payload), decipher.final()])
 
     const padding = config.padding?.toLowerCase()
     if (!padding || padding === 'nopadding') {
@@ -114,12 +158,16 @@ function decryptImage(body: Buffer, config: ImageEncryptionConfig): Buffer {
     return decrypted
   }
 
-  // CBC / CFB / OFB：需要 IV（CryptoJS 不足一个完整 IV 时以零字节补齐到 16）
-  const iv = Buffer.from(config.iv, 'utf8')
-  if (iv.length === 0 || iv.length > 16) {
-    throw new Error(`AES-${bits}-${mode} 的 iv 需为 1-16 字节，收到 ${iv.length} 字节`)
+  // CBC / CFB / OFB：需要 IV（CryptoJS 不足一个完整 IV 时以零字节补齐到 16）；
+  // IV 前置型直接用密文头 16 字节，忽略 iv 字段
+  let paddedIv = prefixIv
+  if (!paddedIv) {
+    const iv = Buffer.from(config.iv, 'utf8')
+    if (iv.length === 0 || iv.length > 16) {
+      throw new Error(`AES-${bits}-${mode} 的 iv 需为 1-16 字节，收到 ${iv.length} 字节`)
+    }
+    paddedIv = iv.length === 16 ? iv : Buffer.concat([iv, Buffer.alloc(16 - iv.length)])
   }
-  const paddedIv = iv.length === 16 ? iv : Buffer.concat([iv, Buffer.alloc(16 - iv.length)])
 
   const decipher = createDecipheriv(`aes-${bits}-${mode.toLowerCase()}`, key, paddedIv)
 
@@ -128,12 +176,12 @@ function decryptImage(body: Buffer, config: ImageEncryptionConfig): Buffer {
     if (config.padding && config.padding.toLowerCase() !== 'pkcs7') {
       throw new Error(`暂不支持图片填充方式: ${config.padding}`)
     }
-    return Buffer.concat([decipher.update(body), decipher.final()])
+    return Buffer.concat([decipher.update(payload), decipher.final()])
   }
 
   // CFB / OFB：流模式，无填充
   decipher.setAutoPadding(false)
-  return Buffer.concat([decipher.update(body), decipher.final()])
+  return Buffer.concat([decipher.update(payload), decipher.final()])
 }
 
 /**

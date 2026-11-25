@@ -19,8 +19,46 @@
   - **`tags`**：点击 → 把标签 URL 的 **query string 原样作为 `category`** 调 `runWith({ action: 'list', category: query })`（`extractQuery` 提取 `?` 后部分）。因此：
     - 标签链接为 query 形式（如 `/search?tagIds=xxx`）的插件天然可用。
     - 标签链接为 path 形式（标签 id 在 path）的插件，需在 `tags.content[].url` 补一个 query（如 `?label=<id>`）才能正确还原筛选——这属于插件侧约定，见 `<项目根目录>/lingshu-skills/lingshu-plugin-dev/SKILL.md`。
-  - **`chapter`**：点击 → `runWith({ action: 'reading', target: url })`（仅当插件支持 reading，否则渲染为外链）。
+  - **`chapter`**：点击 → `runWith({ action: 'reading', target: url })`（仅当插件支持 reading，否则渲染为外链）。章节目录分页（2026-11）：块带 `next` 时块尾渲染「加载下一页」，点按以 `next.url` 调 `detail` 动作，只追加返回详情里的 chapter 块内容（按条目 url 去重）并采用新 `next`（`ChapterBlock.tsx`，与 iOS 同语义）；章节项 `subtitle` / `badges` 只展示。
   - **`link`**：无 target → 外链（`<a target="_blank">`，link 块的默认语义）。
+
+## 页面入口上下文 PageEntry 透传（/，2026-10）
+
+点击点会把「被点对象 + 来源页」随 `Selected.entry` 透传进插件入口方法，且**七个入口只收一个
+对象**（`fetchList` / `search` / `getExplore` / `getTags` / `fetchDetail` / `fetchReadingPage` /
+`fetchPlayUrl` 的唯一入参都是 `PageEntry`；`search` 的查询词在 `entry.query`）。契约住
+`runtime/src/types.ts`，DevConsole 只消费不改。宿主侧约定：
+
+- **只在点击导航时写**：`Selected.entry` 是**内存态**（不入 URL、不持久化），由
+  `jump.ts` 的 `withEntry(patch, { origin, from })` 附在跳转补丁上；`store.ts` 的
+  `mergeSelected` 在补丁没显式带 `entry` 时清空它——手动改 action/target、切换插件后
+  不得复用上一次点击的上下文（陈旧 origin 比没有 origin 更坏）。
+- **四个列表侧入口同样吃 `PageEntry`**：list / search / explore / tags 的对象由
+  **runtime 用 `Selected` 的平铺字段合成**（`url / category / channel / page / cursor`，无参也传
+  `{}`，`search` 词进 `entry.query`）——宿主不给插件传裸字符串或 `undefined`；DevConsole 经
+  `apiRun` options 的平铺字段 + `options.entry` 透传，BFF 原样交给 `executeRun`。
+- **两套写法**（`withEntry` 一处收口）：页面入口（detail / reading / play）的 `entry.url`
+  恒取本次跳转补丁的 `target`（runtime 侧再以 action target 覆盖）；列表侧四入口的
+  `Selected.entry` **只补 `origin`/`from`**（url/category/page 见上一条，两处事实源会漂移）——
+  URL 型点击（合集/递归列表、标签 chip、发现页「更多」）同样带上下文，没有上下文的导航
+  （应用筛选、listings/categories 打开）不挂（空对象会让「宿主给了上下文」失真）。
+- **tags 索引页不吃页面通道**：`Selected.url` 在切到 tags 后常是上一个列表页的残留，
+  `store.run()` 对 tags 不下传 `url`（`entry.url` 只对 list/search/explore 有意义）。
+- **origin 按被点对象类型**（`stripClickFields` 先剥 `target` 与 `card`，`metadata` 原样回传）：
+  列表页/发现页条目 → `list-item`；详情章节 → `chapter`；剧集懒播放 → `episode`；
+  link 块与 recommendations 块级「更多」 → `block`；tags / tagGroups / recommendations 行 → `row`；
+  阅读页前后章没有可点对象 → 只带 `from`（origin 缺失是常态，插件必须能只凭 `url` 工作）。
+- **from 是位置不是数据**：`from.url` 是**来源页自身**地址（列表页的页面通道 url、详情页
+  target、阅读页 target），`from.title` 只在宿主持有时带；搜索结果的来源页是 `search` 而非 `list`，
+  发现页 / 标签索引页也各有 `explore` / `tags`（其条目/分区「更多」的结构化 target 指向页面动作时才有意义）。
+- **块内回调改交本体**：`BlockRenderer` 的 `onChapterClick(chapter)` / `onTagClick(item)` /
+  `onDetailClick(item)` / `onLinkClick(block)` / `onViewMoreClick(block)` 收的是被点对象本体
+  （不再只给 url+target），否则拿不回 `metadata`；懒播放（video / episodes 块）不切预览，
+  来源页由详情页经 `ArticlePreview` 的 `from` prop 透传到块内。
+- 回归锁：`src/preview/__tests__/preview.test.tsx` 的「页面入口辅助」「PreviewDispatcher 页面入口上下文」、
+  `src/__tests__/store.test.ts` 的「页面入口上下文」「七入口统一」、
+  `server/src/__tests__/plugin-service.test.ts` 的「页面入口上下文透传」（含 url-only 降级路径与
+  list/search/explore/tags 四个列表侧入口的对象形态）。
 
 ## recommendations 块块头：`title` 与 `viewMore`（2026-10）
 
@@ -71,10 +109,11 @@ legacy 裸 `TagGroup[]` 首字分组全量云，或 `TagResult` `{groups, pagina
 `tagsGroups/tagsPagination/loadMoreTags` 累加器 + 底部「加载更多标签」，与 `ListPreview` 的
 `listItems/loadMore` 同构；RunBar `tags` 动作可输 `page/category`）。
 **tags 叶子同样渲染筛选组并消费 `Listing.filters`**：选中项与 `Listing.category`
-合并成组合串，经 `TagContext.category` 传给 `getTags`（与 `fetchList` 的
-`context.category` 同口径）——`Selected.category` 一字段两用途，BFF `plugin-service.ts`
-按动作透传，**没有独立的 `sort` 字段**（`TagContext.sort` 已退役：那曾是宿主为单站写死的排序档，
-对无此能力的站是假能力；服务端排序现在就是一个普通的 `key:'sort'` 筛选组，换档重跑首页）。
+合并成组合串，经 `entry.category` 传给 `getTags`（与 `fetchList` 的
+`entry.category` 同口径）——`Selected.category` 一字段两用途，BFF `plugin-service.ts`
+按动作透传，**没有独立的 `sort` 字段**（旧 context 的服务端排序字段已随一并删除：
+那曾是宿主为单站写死的排序档，对无此能力的站是假能力；服务端排序现在就是一个普通的
+`key:'sort'` 筛选组，换档重跑首页）。
 无 `filters` 的 tags listing = 纯标签云、零筛选控件。
 标签 chip 点击：结构化 `target` 优先（`toJumpPatch(tag.target)` 进标签视频列表），
 缺省回退标签 url 作页面通道（`{action:'list',url}`，宿主优先 url）。
@@ -120,9 +159,10 @@ legacy 裸 `TagGroup[]` 首字分组全量云，或 `TagResult` `{groups, pagina
   已支持 url 形态（url 优先、category 回退）；`ListPreview`/`ExplorePreview`
   条目点击优先结构化 target（递归列表，缺省回退详情/reading）。
 - url 全程透传：`Selected.url` → `apiRun` options.url → server `RunRequest.options.url`
-  → runtime `PluginContext.url`；RunBar 的 list/search 提供 url 输入框。
+  → runtime 合成 `entry.url`（list/search 页面通道、explore 探索页标识；tags 不下传，见上文）；
+  RunBar 的 list/search 提供 url 输入框。
 - channel 全程透传：`toJumpPatch` 有才带 `target.channel` → `Selected.channel`
-  → options.channel → `PluginContext.channel`（无则不传，旧插件回退 URL 正则零改动）。
+  → options.channel → `entry.channel`（无则不传，旧插件回退 URL 正则零改动）。
 
 **落地列表页筛选（2026-08，manga_site_a 案例）**：`PageJumpTarget.list` 可携带可选
 `filters: CategoryGroup[]`（型）。`toJumpPatch` 透传 `target.filters` 到
@@ -167,7 +207,7 @@ resultFilters（结果自声明，非空时） > selected.filters（跳转携带
 - **形态**：线路 tab（`role="tablist"` + 线路按钮，含集数角标）+ 剧集网格 + 播放器区。切换线路只换剧集网格，已解析的播放保持在播放器区。
 - **就地播放**：点剧集 → 组件内持 `statuses`（按播放页 URL 缓存 loading/error/done 三态）→ 直接 `apiRun({ action:'play', target: url })`（**不**经 `runWith`，避免切走详情预览），成功后在块内渲染 `VideoPlayer`。缓存存活期 = 详情预览会话（重新 run detail 即清空）；`PlayUrlResult.url` 常带时效鉴权（auth_key ~1h），不落盘。
 - **错态与重试**：error 态就地展示错误 + 重试按钮；无 `pluginId`（渲染上下文缺失）时点击不发起请求。
-- **条目级封面（剧集/章节封面，`coverUrl?`）**：`EpisodeItem.coverUrl?` / chapter 项 `coverUrl?` 任一项有图即走横向缩略图行（左 16:9 图 120×68 + 右标题，复用推荐块 LazyImage 代理链路，与块级 `poster` 共用同一传输/加密上下文）；同块内无图项用纯色占位保持行高对齐；全块无图回退原形态（episodes 文字宫格 / chapter 纵向文字列表）。`chapter` 与 `episodes` 有图行同构复用同一行语言。
+- **条目级封面（剧集/章节封面，`coverUrl?`）**：`EpisodeItem.coverUrl?` / chapter 项 `coverUrl?` 任一项有图即走横向缩略图行（左 16:9 图 120×68 + 右标题，复用推荐块 LazyImage 代理链路，与块级 `poster` 共用同一传输/加密上下文）；同块内无图项用纯色占位保持行高对齐；全块无图回退原形态（episodes 文字宫格 / chapter 纵向文字列表）。`chapter` 与 `episodes` 有图行同构复用同一行语言。chapter 项 2026-11 起另渲染 `subtitle`（标题下小字）与 `badges`（封面四角角标，仅在有封面时渲染；沿用老卡角标归一化口径）。
 - **BFF 侧**：`plugin-service.ts` 探测 `capabilities.play`（`typeof plugin.fetchPlayUrl === 'function'`），`RunRequest.action` 联合含 `'play'`，派发到 `executeRun` 的 `play` 分支；RunBar 动作选择器自动出现 `play`（调试直达，结果由 `PreviewDispatcher` 的 `play` case 渲染播放器 + 原始 JSON）。
 - **判断边界**：播放页解析链路本身（播放页 → 播放器配置 → 解析接口/加密）属插件侧职责（SKILL「线路 × 剧集与播放页解析」）；解析出的流播不了（HLS 代理/key.bin/canPlayType）属 `devconsole/docs/video-playback.md`「HLS 视频播放宿主侧处理」。
 
@@ -196,3 +236,31 @@ resultFilters（结果自声明，非空时） > selected.filters（跳转携带
   插件带色（`colorOf` 解析，复用卡片 DSL 颜色语义）则覆盖；随机/分组配色由插件显式声明各标签颜色；图标沿 DSL gap 只显文字（以 iOS 为准）。
 - **判断边界**：字段契约属插件侧（`lingshu-skills/lingshu-plugin-dev/references/data-model.md`
   「列表标签与封面角标」）；iOS 侧见 `ios/docs/session-and-navigation.md` 同名节。
+
+## 探索页分页（2026-10）
+
+`getExplore` 双形态：legacy 裸 `ExploreSection[]`（无分页概念，`ExplorePreview` 原样渲染），或
+`ExploreResult{sections, pagination?}` 分页信封。判别口径与 tags 完全同构（Array / Object），
+`store.ts` 的 `readExploreResult` 归一化后进累加器：
+
+- 状态：`exploreSections` / `explorePagination` / `exploreLoadingMore` / `exploreError`（与
+  `tagsGroups`/`tagsPagination`/`tagsLoadingMore` 一一对应），首载**先清空再写**（切插件/换探索页
+  不残留上一篇）。
+- `loadMoreExplore`：仅 `strategy:'page'` 追加（cursor 策略与 `loadMoreTags` 同口径直接跳过），
+  `page = pagination.page + 1`，带上 `selected.url` 与 `selected.entry`（origin/from 要透传）；
+  回包空 `sections` 或 `hasMore:false` 即置终态（按钮消失），失败落 `exploreError` 行内红字 +
+  重试按钮（不吞错、不打断已加载内容）。
+- 追加时**同名分区标题标「· 第N页」**：`ExplorePreview` 的 React key 用标题，重名会键冲突；
+  顺带让「翻页真的发生了」可见（分区是横向卡片行，并进顶部行等于零视觉变化）。
+- RunBar 的 `explore` 有 `url`（探索页标识，如 `anime`）与 `page` 两个输入；分区头的「更多」
+  （`section.viewMore`）仍是**跳转**，与底部「加载更多」不是一件事，勿混。
+
+## 列表结果重定向
+
+- `readListResult` 额外读出 `redirect`；`store.run()` 在 **list** 动作成功后若拿到
+  `redirect`，用 `toJumpPatch` 换成目标动作**再跑一次**（同栈位语义；DevConsole 的历史是
+  调试回退栈，重跑会多一条记录，便于回看列表那一跳，与 iOS 的栈替换不等价但可接受）。
+- **只跟一跳**：目标与当前导航完全相同（插件自环，如 list → 同一 URL 的 list）时不再追加，
+  避免死循环。
+- 与「列表页自声明筛选」同属「抓到页面才知道」的信息：别在点击时预判内容页类型，
+  也别在预览里另造「跳转按钮」。

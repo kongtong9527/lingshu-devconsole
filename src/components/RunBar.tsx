@@ -3,9 +3,9 @@ import type { Action } from '../types.js'
 import { PlayIcon } from '../icons.js'
 
 interface ActionDef {
-  // login / setting-action 不在动作选择器：login 经「账号」tab 表单提交，
-  // setting-action 经「设置」tab 按钮（均非 run 按钮，见 声明式交互）
-  key: Exclude<Action, 'setting-action' | 'login'>
+  // captcha / login / setting-action 不在动作选择器：captcha 由「账号」tab 现取，
+  // login 经「账号」tab 表单提交，setting-action 经「设置」tab 按钮（均非 run 按钮）
+  key: Exclude<Action, 'setting-action' | 'login' | 'captcha'>
   label: string
   needTarget: boolean
 }
@@ -132,6 +132,34 @@ export default function RunBar() {
               placeholder="索引页自己的筛选（可选，如 type=album）"
               style={{ width: 180 }}
               aria-label="标签索引筛选组合串"
+            />
+          </div>
+        </>
+      )}
+
+      {/* 探索页：url 是探索页标识（如 community_site_a 的 anime），page 直接喂
+          `getExplore(entry).page`——只翻扁平流，不重拉分区头。探索页不消费筛选组，
+          故这里不渲染 category（与 tags 那组的分工不同）。 */}
+      {selected.action === 'explore' && (
+        <>
+          <div className="dc-field">
+            <span className="dc-field__label">page</span>
+            <input
+              className="dc-input dc-input--sm"
+              value={selected.page}
+              onChange={(e) => patch({ page: e.target.value })}
+              aria-label="探索页页码"
+            />
+          </div>
+          <div className="dc-field">
+            <span className="dc-field__label">url</span>
+            <input
+              className="dc-input dc-input--mono"
+              value={selected.url}
+              onChange={(e) => patch({ url: e.target.value })}
+              placeholder="anime"
+              style={{ width: 180 }}
+              aria-label="探索页标识"
             />
           </div>
         </>

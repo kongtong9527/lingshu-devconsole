@@ -17,8 +17,8 @@ describe('proxyUrl', () => {
       algorithm: 'AES-128-CBC',
       padding: 'Pkcs7',
       encoding: 'Base64 ciphertext',
-      key: 'f5d965df75336270',
-      iv: '97b60394abc2fbe1',
+      key: '0123456789abcdef',
+      iv: 'fedcba9876543210',
     }
     expect(proxyUrl(remote, decrypt)).toBe(
       '/api/proxy?url=' + encodeURIComponent(remote) + '&decrypt=' + encodeURIComponent(JSON.stringify(decrypt)),

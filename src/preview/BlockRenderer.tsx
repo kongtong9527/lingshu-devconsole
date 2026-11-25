@@ -1,11 +1,36 @@
 import type { ReactNode } from 'react'
-import type { ContentBlock, PageJumpTarget } from '../types.js'
+import type { ContentBlock, PageJumpTarget, ChapterItem, JumpItem, PageSource } from '../types.js'
 import type { ImageEncryption, ImageTransport } from '../types.js'
 import { proxyUrl } from '../api/proxy.js'
+import { stripClickFields } from './jump.js'
 import LazyImage from './LazyImage.js'
 import VideoPlayer from './VideoPlayer.js'
 import VideoLazyBlock from './VideoLazyBlock.js'
 import EpisodesBlock from './EpisodesBlock.js'
+import ChapterBlock from './ChapterBlock.js'
+
+/** link 块（带 `target` 时是块级跳转，被点对象即该块） */
+export type LinkBlock = Extract<ContentBlock, { type: 'link' }>
+/** recommendations 块（块级「更多」跳转同样以整块为被点对象） */
+export type RecommendationsBlock = Extract<ContentBlock, { type: 'recommendations' }>
+
+/**
+ * 块内点击回调：一律把**被点对象本体**交回宿主，由调用点按对象类型组
+ * `PageEntry.origin`（chapter / row / block）——只传 url 就再也拿不回 metadata 等私有数据。
+ * 「被点对象」的 `target` 与 `card` 由调用点经 `stripClickFields` 剥掉再上传。
+ */
+export interface BlockClickHandlers {
+  /** 章节点击（origin.kind='chapter'）；未传时章节渲染为外链 */
+  onChapterClick?: (chapter: ChapterItem) => void
+  /** 标签行点击（tags / tagGroups 的单个标签，origin.kind='row'）；未传时渲染为外链 */
+  onTagClick?: (item: JumpItem) => void
+  /** 推荐行点击（recommendations 的单个条目，origin.kind='row'）；未传时渲染为外链 */
+  onDetailClick?: (item: JumpItem) => void
+  /** link 块点击（仅当带 `target`，origin.kind='block'）；未传或块无 target 时渲染为外链 */
+  onLinkClick?: (block: LinkBlock) => void
+  /** 推荐块级「更多」点击（`block.viewMore`，origin.kind='block'） */
+  onViewMoreClick?: (block: RecommendationsBlock) => void
+}
 
 /** 内容块角标色（映射到 tokens.css 的语义变量） */
 const TAG_COLOR: Record<string, string> = {
@@ -21,12 +46,30 @@ const TAG_COLOR: Record<string, string> = {
   tagGroups: 'var(--dc-color-block-tags)',
   recommendations: 'var(--dc-color-block-recommendations)',
   divider: 'var(--dc-color-block-divider)',
+  // 延迟段：调试台侧与默认色同族（段本身不是内容类型，是个占位容器）
+  delayed: 'var(--dc-color-block-default)',
 }
 
 const HEADING_SIZE: Record<number, number> = { 1: 24, 2: 20, 3: 17, 4: 15, 5: 14, 6: 13 }
 
-export default function BlockRenderer({
-  block,
+/** 组件入参：块本体 + 点击回调 + 渲染上下文（`delayed` 段的子块要递归，故整体透传） */
+type BlockRendererProps = BlockClickHandlers & {
+  block: ContentBlock
+  onJumpJson: () => void
+  imageEncryption?: ImageEncryption
+  imageTransport?: ImageTransport
+  /** 当前插件 id（episodes 块就地调 play 动作用；缺失时剧集仅展示不可播） */
+  pluginId?: string | null
+  /**
+   * 来源页摘要：video/episodes 块**懒播放**不切预览，但也必须把「从哪一页点过来」
+   * 随入口对象交回插件，故由详情页/阅读页把自身摘要透传下来。
+   */
+  from?: PageSource
+}
+
+export default function BlockRenderer(props: BlockRendererProps) {
+  const {
+    block,
   onJumpJson,
   onChapterClick,
   onTagClick,
@@ -36,23 +79,9 @@ export default function BlockRenderer({
   imageEncryption,
   imageTransport,
   pluginId,
-}: {
-  block: ContentBlock
-  onJumpJson: () => void
-  onChapterClick?: (url: string, target?: PageJumpTarget) => void
-  /** 标签点击：跳转到对应标签的列表预览；未传时标签渲染为外链 */
-  onTagClick?: (url: string, target?: PageJumpTarget) => void
-  /** 推荐项点击：跳转到对应详情预览；未传时推荐项渲染为外链 */
-  onDetailClick?: (url: string, target?: PageJumpTarget) => void
-  /** 推荐块级「更多」点击（`block.viewMore`，与发现页分区 viewMore 同型同语义） */
-  onViewMoreClick?: (target: PageJumpTarget) => void
-  /** 链接点击：仅当 link 块带 target 时内部导航；未传或 link 无 target 时渲染为外链 */
-  onLinkClick?: (url: string, target: PageJumpTarget) => void
-  imageEncryption?: ImageEncryption
-  imageTransport?: ImageTransport
-  /** 当前插件 id（episodes 块就地调 play 动作用；缺失时剧集仅展示不可播） */
-  pluginId?: string | null
-}) {
+  from,
+} = props
+
   const tag = (
     <button
       type="button"
@@ -89,93 +118,44 @@ export default function BlockRenderer({
         </div>
       )
       break
-    case 'link':
+    case 'link': {
       // link 块默认语义 = 外链（pv-link 文本链接）；带 target 且宿主传入
       // onLinkClick 时改为胶囊 chip（与筛选 chips 同语言，突出「可点进 App 内」）
-      inner = block.target && onLinkClick ? (
+      // 被点对象 = 该 link 块本身（origin.kind='block'），故把整块交回调用点。
+      const linkBlock = block
+      inner = linkBlock.target && onLinkClick ? (
         <p style={{ margin: '0 0 var(--dc-space-5)' }}>
           <button
             type="button"
             className="pv-chip"
-            onClick={() => onLinkClick(block.url, block.target!)}
+            onClick={() => onLinkClick(linkBlock)}
           >
-            {block.content}
+            {linkBlock.content}
           </button>
         </p>
       ) : (
         <p style={{ margin: '0 0 var(--dc-space-5)' }}>
-          <a className="pv-link" href={block.url} target="_blank" rel="noreferrer">
-            {block.content}
+          <a className="pv-link" href={linkBlock.url} target="_blank" rel="noreferrer">
+            {linkBlock.content}
           </a>
         </p>
       )
       break
-    case 'chapter': {
-      // 条目级 coverUrl（章节封面）：任一项有图即走横向缩略图行，无图项纯色占位对齐行高；
-      // 全块无图回退纵向文字列表（与 episodes 有图行同构）。
-      const hasCover = block.content.some((c) => !!c.coverUrl)
-      inner = hasCover ? (
-        <ul className="pv-chapter-list has-cover">
-          {block.content.map((c, i) => (
-            <li key={i} className="pv-chapter-row">
-              {c.coverUrl ? (
-                <LazyImage
-                  src={proxyUrl(c.coverUrl, imageEncryption, imageTransport)}
-                  alt={c.title}
-                  className="pv-chapter-thumb"
-                />
-              ) : (
-                <span className="pv-chapter-thumb is-empty" aria-hidden="true" />
-              )}
-              {onChapterClick ? (
-                <button
-                  type="button"
-                  className="pv-chapter-btn"
-                  onClick={() => onChapterClick(c.url, c.target)}
-                >
-                  {c.title}
-                </button>
-              ) : (
-                <a
-                  className="pv-chapter-link"
-                  href={c.url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {c.title}
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <ul className="pv-chapter-list">
-          {block.content.map((c, i) => (
-            <li key={i}>
-              {onChapterClick ? (
-                <button
-                  type="button"
-                  className="pv-chapter-btn"
-                  onClick={() => onChapterClick(c.url, c.target)}
-                >
-                  {c.title}
-                </button>
-              ) : (
-                <a
-                  className="pv-chapter-link"
-                  href={c.url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {c.title}
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
+    }
+    case 'chapter':
+      // 章节块（含 2026-11 新增：封面四角角标 / 子标题 / 章节目录「加载下一页」）。
+      // 有图走横向缩略图行、无图项纯色占位；全块无图回退纵向文字列表（与 episodes 同构）。
+      inner = (
+        <ChapterBlock
+          block={block}
+          onChapterClick={onChapterClick}
+          pluginId={pluginId ?? null}
+          imageEncryption={imageEncryption}
+          imageTransport={imageTransport}
+          from={from}
+        />
       )
       break
-    }
     case 'tags':
       inner = (
         <div className="pv-tags">
@@ -186,7 +166,7 @@ export default function BlockRenderer({
                 key={item.url}
                 type="button"
                 className="pv-tag-btn"
-                onClick={() => onTagClick(item.url, item.target)}
+                onClick={() => onTagClick(item)}
               >
                 {item.name}
               </button>
@@ -239,7 +219,7 @@ export default function BlockRenderer({
                       key={item.url}
                       type="button"
                       className="pv-tag-btn"
-                      onClick={() => onTagClick(item.url, item.target)}
+                      onClick={() => onTagClick(item)}
                     >
                       {item.name}
                     </button>
@@ -256,32 +236,35 @@ export default function BlockRenderer({
       )
       break
     }
-    case 'recommendations':
+    case 'recommendations': {
       // 块头（title 缺省「推荐」）+ 块级「更多」：与发现页分区同款块头语言
       // （复用 pv-explore-section__head/__title/__more，两处观感一致）；
       // 无 viewMore 不渲染按钮（禁死按钮，同 iOS SectionHeaderView 口径）。
+      // 块级「更多」的被点对象 = 该 recommendations 块本身（origin.kind='block'），
+      // 指向哪由 `block.viewMore` 决定（调用点读它组跳转补丁）。
+      const recommendationsBlock = block
       inner = (
         <div className="pv-recommendations-block">
           <header className="pv-explore-section__head">
-            <h4 className="pv-explore-section__title">{block.title ?? '推荐'}</h4>
-            {block.viewMore && onViewMoreClick && (
+            <h4 className="pv-explore-section__title">{recommendationsBlock.title ?? '推荐'}</h4>
+            {recommendationsBlock.viewMore && onViewMoreClick && (
               <button
                 type="button"
                 className="dc-btn dc-btn--ghost pv-explore-section__more"
-                onClick={() => onViewMoreClick(block.viewMore!)}
+                onClick={() => onViewMoreClick(recommendationsBlock)}
               >
                 更多
               </button>
             )}
           </header>
           <div className="pv-recommendations">
-            {block.content.map((item) =>
+            {recommendationsBlock.content.map((item) =>
               onDetailClick ? (
                 <button
                   key={item.url}
                   type="button"
                   className="pv-recommendation"
-                  onClick={() => onDetailClick(item.url, item.target)}
+                  onClick={() => onDetailClick(item)}
                   aria-label={`查看 ${item.title}`}
                 >
                   {item.coverUrl && (
@@ -310,6 +293,7 @@ export default function BlockRenderer({
         </div>
       )
       break
+    }
     case 'image':
       inner = (
         <figure className="pv-figure">
@@ -336,6 +320,8 @@ export default function BlockRenderer({
             platform={block.platform}
             posterEncryption={imageEncryption}
             posterTransport={imageTransport}
+            origin={{ kind: 'block', value: stripClickFields(block) }}
+            from={from}
           />
         )
       } else if (block.url) {
@@ -362,6 +348,7 @@ export default function BlockRenderer({
           poster={block.poster}
           posterEncryption={imageEncryption}
           posterTransport={imageTransport}
+          from={from}
         />
       )
       break
@@ -382,6 +369,23 @@ export default function BlockRenderer({
       break
     case 'divider':
       inner = <hr className="pv-divider" />
+      break
+    case 'delayed':
+      // 延迟段：DevConsole **只渲染内联 blocks + 段骨架，不调 fetchDetailSegments**
+      // （调试台看的是「插件这次产出了什么」，不是复刻宿主的补取体验）；
+      // 内联 blocks 递归交给同一个渲染器，点击回调一并透传。
+      inner = (
+        <div className="pv-delayed">
+          <div className="pv-delayed__head">
+            延迟段 <code>{block.key}</code>
+            {block.label ? ` · ${block.label}` : ''}
+            {(block.blocks?.length ?? 0) === 0 ? ' · 待补取（空段）' : ''}
+          </div>
+          {(block.blocks ?? []).map((child, i) => (
+            <BlockRenderer key={i} {...props} block={child} />
+          ))}
+        </div>
+      )
       break
     default:
       // 未识别类型降级为原始 JSON，不报错

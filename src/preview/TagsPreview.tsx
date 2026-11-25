@@ -1,6 +1,6 @@
 import { useStore } from '../store.js'
 import type { TagGroup, TagIndex, TagResult } from '../types.js'
-import { toJumpPatch } from './jump.js'
+import { toJumpPatch, withEntry, pageSource, stripClickFields } from './jump.js'
 
 /**
  * 标签索引预览（`getTags()` + 分页标签索引）：
@@ -14,6 +14,8 @@ import { toJumpPatch } from './jump.js'
  */
 export default function TagsPreview({ data }: { data: TagIndex | TagResult }) {
   const runWith = useStore((s) => s.runWith)
+  // 来源页摘要：标签索引页自身；点标签进列表时作为 `entry.from` 随行
+  const fromPage = pageSource('tags')
   const groups = useStore((s) => s.tagsGroups)
   const pagination = useStore((s) => s.tagsPagination)
   const tagsLoadingMore = useStore((s) => s.tagsLoadingMore)
@@ -54,7 +56,11 @@ export default function TagsPreview({ data }: { data: TagIndex | TagResult }) {
                 className="dc-btn dc-btn--ghost"
                 onClick={() =>
                   runWith(
-                    toJumpPatch(tag.target) ?? { action: 'list', url: tag.url, category: '', target: '', page: '1' },
+                    withEntry(
+                      toJumpPatch(tag.target) ?? { action: 'list', url: tag.url, category: '', target: '', page: '1' },
+                      // 被点对象 = 该标签行（origin.kind='row'）：插件据此知道「从哪个标签点进来」
+                      { origin: { kind: 'row', value: stripClickFields(tag) }, from: fromPage },
+                    ),
                   )
                 }
                 aria-label={`打开标签 ${tag.name}`}

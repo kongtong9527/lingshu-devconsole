@@ -15,7 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "lingshu-runtime": "^1.0.5",
+    "lingshu-runtime": "^1.7.0",
     "fastify": "^4.27.0",
     "hls.js": "^1.6.16",
     "playwright-core": "^1.63.0",

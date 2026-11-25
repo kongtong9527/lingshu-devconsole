@@ -18,7 +18,7 @@ import { FilterGroupEditor } from './FilterGroupEditor.js'
  * - filters 是叶子目录页属性：叶子带 filters 时渲染筛选组，
  *   用户组合后并入 category 再打开（url 叶子同样携带 filters 串）。筛选不持久化。
  *   explore 条目不消费 filters（feed 无目录页筛选语义）；**tags 条目消费**（
- *   合并串经 `TagContext.category` 传给 `getTags`，与 list 的 `context.category` 同口径）。
+ *   合并串经 `entry.category` 传给 `getTags`，与 list 的 `entry.category` 同口径）。
  */
 export default function ListingsPreview({ data }: { data: Listing[] }) {
   const runWith = useStore((s) => s.runWith)
@@ -33,7 +33,7 @@ export default function ListingsPreview({ data }: { data: Listing[] }) {
   const listing = data[active]
 
   /** 叶子「打开」：explore 条目走 explore 动作；tags 条目走 tags 动作（标签索引，
-   * 合并串经 `TagContext.category` 消费）；其余 url 页面通道优先、缺省回退
+   * 合并串经 `entry.category` 消费）；其余 url 页面通道优先、缺省回退
    * category；入参为含自身 category + filters 的合并串 */
   const openListing = (node: Listing, mergedCategory: string) => {
     if (node.kind === 'explore') {

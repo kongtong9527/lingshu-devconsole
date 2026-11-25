@@ -22,3 +22,16 @@ _Avoid_: 把占位与加载态混用 —— 占位是「这个盒永远在」的
 SVG 当「未知文件头」直接拒（`Base64 图片文件头未知或非法`）——而 iOS 侧 SVG 已由自绘光栅化支持
 （`ios/docs/image-pipeline.md`），少了这条就会出现「iOS 能显示、DevConsole 报错」的反向不一致。
 回归锁：`server/src/__tests__/proxy.test.ts`「解码 base64-text SVG 响应并按头部 `<svg` 设置类型」。
+
+## 图片解密（`server/src/proxy.ts` `decryptImage`）
+
+与 iOS `ImageDecryptor` 同语义，由 `metadata.imageEncryption` 驱动：
+
+- AES-{128|192|256}-{ECB|CBC|CFB|OFB}：CBC 走 PKCS7 自动填充；ECB 无填充 + padding 缺省/NoPadding
+  时手动剥 PKCS7；CFB/OFB 流模式；IV 不足 16 字节零补齐；`encoding` 只认 `base64 ciphertext`。
+- **XOR + `prefixBytes`**（community_site_a）：只对前 N 字节按 key 循环异或。
+- **`ivPrefixBytes`（2026-11，video_site_l，勿回退）**：AES-CBC/CFB/OFB 专用——密文**前 N 字节是 IV**、
+  其余才是 AES 密文（站点 `IV(16) + AES-CBC(JPEG)`）；此时 `iv` 字段被忽略（仍必填）。
+  ECB 声明即抛错、`ivPrefixBytes > 16` 抛错、密文不长于前缀抛错（不静默出空图）。
+  实测：`fetchViaProxy(url, { decrypt: { algorithm:'AES-128-CBC', key:'…', iv:'', ivPrefixBytes:16 } })`
+  返回 `image/jpeg`、文件头 `ffd8ffe0`。

@@ -1,8 +1,9 @@
-import { useStore } from '../store.js'
-import type { ArticleDetail, ReadingPage, CategoryGroup, ExploreFeed, Listing, PageJumpTarget, PlayUrlResult, TagIndex, TagResult } from '../types.js'
-import { toJumpPatch } from './jump.js'
+import { useStore, type Selected } from '../store.js'
+import type { ArticleDetail, ReadingPage, CategoryGroup, ExploreFeed, ExploreResult, Listing, PageJumpTarget, PlayUrlResult, TagIndex, TagResult, ClickOrigin, ChapterItem, JumpItem } from '../types.js'
+import { toJumpPatch, withEntry, pageEntry, pageSource, stripClickFields } from './jump.js'
 export { toJumpPatch } from './jump.js'
 import ArticlePreview from './ArticlePreview.js'
+import type { LinkBlock, RecommendationsBlock } from './BlockRenderer.js'
 import ReadingPagePreview from './ReadingPagePreview.js'
 import ListPreview from './ListPreview.js'
 import CategoriesPreview from './CategoriesPreview.js'
@@ -36,33 +37,63 @@ export default function PreviewDispatcher() {
   switch (action) {
     case 'detail': {
       const plugin = plugins.find((p) => p.id === pluginId)
+      const detail = result.data as ArticleDetail
+      const fromDetail = pageSource('detail', selectedTarget, detail.title)
+      /**
+       * 详情内点击的统一出口：按被点对象类型组 `origin`、来源页恒为本详情页，
+       * 交 store 随 Selected.entry 透传进插件入口方法——七个入口都吃对象，命中
+       * list/search（如标签跳列表）时同样带 `origin`/`from`（URL/筛选由 runtime 合成）。
+       */
+      const navigate = (
+        origin: ClickOrigin,
+        target: PageJumpTarget | undefined,
+        fallback: Partial<Selected>,
+      ) => runWith(withEntry(toJumpPatch(target) ?? fallback, { origin, from: fromDetail }))
+
+      // 章节点击：被点对象 = 章节（origin.kind='chapter'）；插件不支持 reading 时渲染为外链
       const onChapterClick = plugin?.capabilities.reading
-        ? (url: string, target?: PageJumpTarget) =>
-            runWith(toJumpPatch(target) ?? { action: 'reading', target: url })
+        ? (chapter: ChapterItem) =>
+            navigate(
+              { kind: 'chapter', value: stripClickFields(chapter) },
+              chapter.target,
+              { action: 'reading', target: chapter.url },
+            )
         : undefined
-      // 推荐项点击 → 在 DevConsole 内打开对应详情预览（target 优先，否则回退 url）
-      const onDetailClick = (url: string, target?: PageJumpTarget) =>
-        runWith(toJumpPatch(target) ?? { action: 'detail', target: url })
-      // 标签点击 → 还原为分类跳转到对应列表预览（target 优先，否则回退 url 的 query）
-      const onTagClick = (url: string, target?: PageJumpTarget) =>
-        runWith(toJumpPatch(target) ?? { action: 'list', category: extractQuery(url), target: '', page: '1' })
-      // 链接点击（link 块带 target 时）→ 结构化跳转；link 无 target 保持外链语义
-      const onLinkClick = (url: string, target: PageJumpTarget) =>
-        runWith(toJumpPatch(target) ?? { action: 'detail', target: url })
-      // 推荐块级「更多」（block.viewMore）→ 该推荐维度的完整列表页；与发现页分区
-      // ExplorePreview 同一跳转机制（toJumpPatch → runWith），动作缺省同 detail 页
-      const onViewMoreClick = (target: PageJumpTarget) =>
-        runWith(
-          toJumpPatch(target) ?? {
-            action: plugin?.capabilities.detail ? 'detail' : 'reading',
-            target: '',
-          },
+      // 推荐行点击（target 优先，否则回退 url）：被点对象 = 该行（origin.kind='row'）
+      const onDetailClick = (item: JumpItem) =>
+        navigate(
+          { kind: 'row', value: stripClickFields(item) },
+          item.target,
+          { action: 'detail', target: item.url },
+        )
+      // 标签行点击（tags / tagGroups）：被点对象 = 该行（origin.kind='row'）；
+      // 无 target 时按旧约定回退为 url 的 query 作分类跳列表
+      const onTagClick = (item: JumpItem) =>
+        navigate(
+          { kind: 'row', value: stripClickFields(item) },
+          item.target,
+          { action: 'list', category: extractQuery(item.url), target: '', page: '1' },
+        )
+      // link 块点击（仅带 target 时）：被点对象 = 该块（origin.kind='block'）
+      const onLinkClick = (block: LinkBlock) =>
+        navigate(
+          { kind: 'block', value: stripClickFields(block) },
+          block.target,
+          { action: 'detail', target: block.url },
+        )
+      // 推荐块级「更多」：被点对象 = 该 recommendations 块（origin.kind='block'），
+      // 去向由 block.viewMore 决定；动作缺省同 detail 页
+      const onViewMoreClick = (block: RecommendationsBlock) =>
+        navigate(
+          { kind: 'block', value: stripClickFields(block) },
+          block.viewMore,
+          { action: plugin?.capabilities.detail ? 'detail' : 'reading', target: '' },
         )
       const listItem = listItems.find((item) => item.url === selectedTarget)
       const fallbackCoverUrl = listItem?.coverUrl
       content = (
         <ArticlePreview
-          data={result.data as ArticleDetail}
+          data={detail}
           onJumpJson={jump}
           onChapterClick={onChapterClick}
           onTagClick={onTagClick}
@@ -71,6 +102,7 @@ export default function PreviewDispatcher() {
           onViewMoreClick={onViewMoreClick}
           fallbackCoverUrl={fallbackCoverUrl}
           pluginId={pluginId}
+          from={fromDetail}
         />
       )
       break
@@ -94,15 +126,16 @@ export default function PreviewDispatcher() {
     }
     case 'reading': {
       const page = result.data as ReadingPage
+      // 阅读页前后章：不分页跳新渠道，来源页就是当前阅读页本身。
+      // 没有「被点对象」可言（前后章只给了 URL），故只带 from、不带 origin。
+      const fromReading = pageSource('reading', selectedTarget, page.title)
+      const goReading = (url: string) =>
+        runWith({ action: 'reading', target: url, entry: pageEntry(url, undefined, fromReading) })
       content = (
         <ReadingPagePreview
           data={page}
-          onPrev={
-            page.prevUrl ? () => runWith({ action: 'reading', target: page.prevUrl! }) : undefined
-          }
-          onNext={
-            page.nextUrl ? () => runWith({ action: 'reading', target: page.nextUrl! }) : undefined
-          }
+          onPrev={page.prevUrl ? () => goReading(page.prevUrl!) : undefined}
+          onNext={page.nextUrl ? () => goReading(page.nextUrl!) : undefined}
         />
       )
       break
@@ -118,7 +151,8 @@ export default function PreviewDispatcher() {
       content = <ListingsPreview data={result.data as Listing[]} />
       break
     case 'explore':
-      content = <ExplorePreview data={result.data as ExploreFeed} />
+      // 双形态：legacy 裸数组或分页信封，由 ExplorePreview 自己归一
+      content = <ExplorePreview data={result.data as ExploreFeed | ExploreResult} />
       break
     case 'tags':
       content = <TagsPreview data={result.data as TagIndex | TagResult} />

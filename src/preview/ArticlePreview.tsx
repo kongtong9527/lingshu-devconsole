@@ -1,4 +1,5 @@
-import type { ArticleDetail, ImageTransport, PageJumpTarget } from '../types.js'
+import type { ArticleDetail, ImageTransport, PageSource } from '../types.js'
+import type { BlockClickHandlers } from './BlockRenderer.js'
 import BlockRenderer from './BlockRenderer.js'
 import LazyImage from './LazyImage.js'
 import { proxyUrl } from '../api/proxy.js'
@@ -14,17 +15,17 @@ export default function ArticlePreview({
   onViewMoreClick,
   fallbackCoverUrl,
   pluginId,
-}: {
+  from,
+}: BlockClickHandlers & {
   data: ArticleDetail
   onJumpJson: () => void
-  onChapterClick?: (url: string) => void
-  onTagClick?: (url: string) => void
-  onDetailClick?: (url: string) => void
-  onLinkClick?: (url: string, target: PageJumpTarget) => void
-  /** recommendations 块级「更多」（`block.viewMore`）：跳该推荐维度的完整列表页 */
-  onViewMoreClick?: (target: PageJumpTarget) => void
   fallbackCoverUrl?: string
   pluginId?: string | null
+  /**
+   * 详情页自身作为来源页摘要：图片/章节等块内点击由 BlockRenderer 组入口对象，
+   * 懒播放（video/episodes 块）不切预览，来源页信息只能由上层透传下来。
+   */
+  from?: PageSource
 }) {
   const meta = [data.author, data.sourceName].filter(Boolean).join(' · ')
   const imageEncryption = getImageEncryption(data.metadata)
@@ -55,6 +56,7 @@ export default function ArticlePreview({
             imageEncryption={imageEncryption}
             imageTransport={imageTransport}
             pluginId={pluginId}
+            from={from}
           />
         ))}
       </article>

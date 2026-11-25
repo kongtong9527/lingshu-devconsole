@@ -6,7 +6,7 @@ import LazyImage from './LazyImage.js'
 import CardPreview, { shouldFallbackCard } from './CardPreview.js'
 import { CoverBadges, ListTags, normalizeListTags } from './ListItemMeta.js'
 import { getImageEncryption } from './imageEncryption.js'
-import { toJumpPatch } from './jump.js'
+import { toJumpPatch, withEntry, pageSource, stripClickFields } from './jump.js'
 import { FilterGroupEditor } from './FilterGroupEditor.js'
 import { emptyGroupState, categoryFromState, mergeListingCategory, visibleGroups, applyLinkageClear } from './filterState.js'
 
@@ -27,6 +27,7 @@ export default function ListPreview() {
   const filters = resultFilters && resultFilters.length ? resultFilters : carriedFilters
   const baseCategory = useStore((s) => s.selected.category)
   const baseUrl = useStore((s) => s.selected.url)
+  const selectedAction = useStore((s) => s.selected.action)
   const [filterState, setFilterState] = useState(emptyGroupState())
   const plugin = plugins.find((p) => p.id === pluginId)
   const jumpAction: Action = plugin?.capabilities.detail ? 'detail' : 'reading'
@@ -37,14 +38,28 @@ export default function ListPreview() {
   const handleFilterChange = (next: typeof filterState) =>
     setFilterState((prev) => applyLinkageClear(groups, prev, next))
 
-  /** 条目点击：带结构化 target（递归列表/合集）优先，缺省回退详情（或 reading） */
-  const jumpFor = (item: ListItem) =>
-    toJumpPatch(item.target) ?? { action: jumpAction, target: item.url }
+  // 来源页摘要：列表页自身；搜索结果的来源是 search 页而不是 list 页。
+  // 页面通道的 url 就是本页地址，如实带上（category 型列表没有地址，留空即可）。
+  const fromPage = pageSource(selectedAction === 'search' ? 'search' : 'list', baseUrl)
 
-  /** 卡片节点点击：有显式 target 才到此处（CardPreview 已拦截冒泡）；invoke/noop 已在内层处理，只导航跳转类 */
+  /**
+   * 条目点击：带结构化 target（递归列表/合集）优先，缺省回退详情（或 reading）。
+   * 被点对象整条回传（`origin.kind='list-item'`）——这是插件拿回 `metadata`（如
+   * community_site_a 的媒体信息）的唯一通道；`target`/`card` 按契约剥掉再上传。
+   */
+  const jumpFor = (item: ListItem) =>
+    withEntry(toJumpPatch(item.target) ?? { action: jumpAction, target: item.url }, {
+      origin: { kind: 'list-item', value: stripClickFields(item) },
+      from: fromPage,
+    })
+
+  /**
+   * 卡片节点点击：有显式 target 才到此处（CardPreview 已拦截冒泡）；invoke/noop 已在内层处理，
+   * 只导航跳转类。节点本身不属于 `ClickOrigin` 任何一类，故只带 `from`（来源仍可追溯）。
+   */
   const nodeTargetFor = (target: unknown) => {
     const patch = toJumpPatch(target as Parameters<typeof toJumpPatch>[0])
-    if (patch) runWith(patch)
+    if (patch) runWith(withEntry(patch, { from: fromPage }))
   }
 
   /** 应用筛选：组合 category 与 base 合并后重进 list（保留 url 页面通道与 filters） */
@@ -119,7 +134,7 @@ export default function ListPreview() {
             <div className="pv-list-item__body">
               <div className="pv-list-item__title">{item.title}</div>
               {item.summary && <div className="pv-list-item__summary">{item.summary}</div>}
-              <ListTags tags={normalizeListTags(item.tags)} onTagTarget={(patch) => runWith(patch)} />
+              <ListTags tags={normalizeListTags(item.tags)} onTagTarget={(patch) => runWith(withEntry(patch, { from: fromPage }))} />
             </div>
               </>
             )}

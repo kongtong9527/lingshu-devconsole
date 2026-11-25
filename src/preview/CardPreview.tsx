@@ -115,6 +115,9 @@ function aspectStyle(aspect?: string): React.CSSProperties {
     case '2:3': return { aspectRatio: '2/3' }
     case '1:1':
     case 'circle': return { aspectRatio: '1/1' }
+    // 'auto' = 插件让渡盒比。DevConsole 是静态预览，拿不到真实图尺寸 →
+    // 恒按初始盒比 16:9 渲染；按真实比修正盒高只在宿主侧（iOS）做，预览不搞运行时修正。
+    case 'auto': return { aspectRatio: '16/9' }
     default: {
       // 通用 W:H 解析（如 video_site_g 宫格 1.86:1）：W/H 必须为正有限数才采用，否则回退 16:9
       // （与 runtime isLegalAspect / iOS 同口径；'0:1' 曾漏成 aspectRatio:'0/1' 被浏览器整条丢弃）。

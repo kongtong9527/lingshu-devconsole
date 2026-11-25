@@ -10,8 +10,8 @@ const IMAGE_ENCRYPTION = {
   algorithm: 'AES-128-CBC',
   padding: 'Pkcs7',
   encoding: 'Base64 ciphertext',
-  key: 'f5d965df75336270',
-  iv: '97b60394abc2fbe1',
+  key: '0123456789abcdef',
+  iv: 'fedcba9876543210',
 }
 
 function encryptImage(body: Buffer): Buffer {
@@ -105,6 +105,53 @@ describe('fetchViaProxy（服务函数）', () => {
     expect(r.headers['content-length']).toBeUndefined()
   })
 
+  it('XOR 前缀解混淆：只还原前 N 字节，其余原样（community_site_a 图床）', async () => {
+    const key = 'demo_key_12b'
+    const keyBytes = Buffer.from(key, 'utf8')
+    const plain = Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x4e]),
+      Buffer.from(Array.from({ length: 200 }, (_, i) => i % 251)),
+    ])
+    const cipher = Buffer.from(plain)
+    for (let i = 0; i < 100; i++) cipher[i] ^= keyBytes[i % keyBytes.length]
+
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(cipher as unknown as BodyInit, {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream', 'content-length': String(cipher.length) },
+      }),
+    )
+
+    const r = await fetchViaProxy('https://qiyouimage.example/ims/a/b.jpg', {
+      decrypt: { algorithm: 'XOR', key, iv: '', prefixBytes: 100 },
+    })
+
+    expect(r.body).toEqual(plain)
+    expect(r.headers['content-type']).toBe('image/jpeg')
+  })
+
+  it('IV 前置型（ivPrefixBytes）：前 16 字节作 IV、其余解密（video_site_l）', async () => {
+    const key = 'demo_key_16bytes'
+    const iv = Buffer.from('0123456789abcdef', 'utf8')
+    const plain = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00])
+    const cipher = createCipheriv('aes-128-cbc', Buffer.from(key, 'utf8'), iv)
+    const payload = Buffer.concat([iv, cipher.update(plain), cipher.final()])
+
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(payload as unknown as BodyInit, {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream', 'content-length': String(payload.length) },
+      }),
+    )
+
+    const r = await fetchViaProxy('https://tp.example/contents/1.jpg.aes', {
+      decrypt: { algorithm: 'AES-128-CBC', padding: 'Pkcs7', key, iv: '', ivPrefixBytes: 16 },
+    })
+
+    expect(r.body).toEqual(plain)
+    expect(r.headers['content-type']).toBe('image/jpeg')
+  })
+
   it('混排中的明图跳过解密直接透传（魔法头直通）', async () => {
     const plain = Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d])
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -123,8 +170,8 @@ describe('fetchViaProxy（服务函数）', () => {
   it('解密 AES-128-CFB 图片（流模式，无填充）', async () => {
     const cfg = {
       algorithm: 'AES-128-CFB',
-      key: 'f5d965df75336270',
-      iv: '97b60394abc2fbe1',
+      key: '0123456789abcdef',
+      iv: 'fedcba9876543210',
       encoding: 'Base64 ciphertext',
     }
     const plain = Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05])
@@ -145,8 +192,8 @@ describe('fetchViaProxy（服务函数）', () => {
   it('解密 AES-128-OFB 图片（流模式，无填充）', async () => {
     const cfg = {
       algorithm: 'AES-128-OFB',
-      key: 'f5d965df75336270',
-      iv: '97b60394abc2fbe1',
+      key: '0123456789abcdef',
+      iv: 'fedcba9876543210',
       encoding: 'Base64 ciphertext',
     }
     const plain = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff])
@@ -168,7 +215,7 @@ describe('fetchViaProxy（服务函数）', () => {
     const cfg = {
       algorithm: 'AES-256-CBC',
       key: 'f5d965df75336270f5d965df75336270',
-      iv: '97b60394abc2fbe1',
+      iv: 'fedcba9876543210',
       padding: 'Pkcs7',
       encoding: 'Base64 ciphertext',
     }

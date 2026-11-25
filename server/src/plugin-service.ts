@@ -12,6 +12,7 @@ import {
   type AccountSchema,
   type CookieJar,
   type UiRequestHandler,
+  type PageEntry,
 } from 'lingshu-runtime'
 import { fetchHtmlViaBrowser, type BrowserMode } from './browser-channel.js'
 
@@ -171,20 +172,18 @@ export async function listPlugins(dir?: string): Promise<PluginInfo[]> {
 
 export interface RunRequest {
   pluginId: string
-  action: 'list' | 'detail' | 'reading' | 'play' | 'search' | 'categories' | 'listings' | 'explore' | 'tags' | 'setting-action' | 'login'
+  action: 'list' | 'detail' | 'reading' | 'play' | 'search' | 'categories' | 'listings' | 'explore' | 'tags' | 'setting-action' | 'login' | 'captcha'
   target?: string
   options?: {
     page?: string
     category?: string
-    /** 页面通道：list 用任意列表页面 URL，透传进 PluginContext.url */
+    /** 页面通道：list/search 用任意列表页面 URL、explore 为探索页标识，透传进 `entry.url` */
     url?: string
-    /** 列表通道标识：原样透传进 PluginContext.channel */
+    /** 列表通道标识：原样透传进 `entry.channel` */
     channel?: string
     fixture?: string
     dir?: string
     cursor?: string
-    /** 标签服务端排序（tags 用，透传 getTags context.sort） */
-    sort?: string
     /** 用户偏好值（注入 $lib.settings，只读、不持久） */
     settings?: Record<string, string | boolean>
     /** 宿主从登录表单收集、回传给 login 动作的输入值（声明式交互） */
@@ -194,6 +193,14 @@ export interface RunRequest {
      * 'ephemeral'（本次 run 内每次 getHtml 都新起即焚）。缺省即 'persistent'。
      */
     browserMode?: BrowserMode
+    /**
+     * 页面入口上下文：前端点击时构造的**被点对象 + 来源页摘要**，原样透传给
+     * `executeRun` 的 `options.entry`。runtime 侧统一合成七入口的 `PageEntry`：先按上面这些
+     * 平铺字段组 `url/category/channel/page/cursor`，再用本字段浅合并，最后以 action 的 target
+     * 覆盖 `url`（`search` 时覆盖 `query`）——所以本字段主要承载 `origin`/`from`，四个列表侧
+     * 入口（list/search/explore/tags）同样吃它。
+     */
+    entry?: PageEntry
   }
 }
 
@@ -285,6 +292,9 @@ export async function runPlugin(req: RunRequest, onUiRequest?: UiRequestHandler)
     if (req.options?.fixture) opts.fixture = resolveFixture(req.options.fixture)
     if (req.options?.settings) opts.settings = req.options.settings
     if (req.options?.inputs) opts.inputs = req.options.inputs
+    // 页面入口上下文：`RunOptions.entry` 是 Record 形态的补丁（七入口共用），
+    // runtime 再用平铺字段组 url/category/channel/page/cursor 合成 `PageEntry`——这里原样透传
+    if (req.options?.entry) opts.entry = { ...req.options.entry }
     if (onUiRequest) opts.onUiRequest = onUiRequest
     const data = await executeRun(file, req.action, req.target, opts)
     return { ok: true, data, durationMs: Date.now() - start, httpLog }

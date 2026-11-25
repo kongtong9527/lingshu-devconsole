@@ -179,10 +179,10 @@ not a CLA.
 | --- | --- |
 | [`kongtong9527/lingshu-runtime`](https://github.com/kongtong9527/lingshu-runtime) | The runtime and the `lingshu` CLI (the sandbox this console drives) |
 | [`kongtong9527/lingshu-plugins`](https://github.com/kongtong9527/lingshu-plugins) | Small set of documentation-grade sample plugins plus a manifest |
-| `lingshu-ios` | SwiftUI + JavaScriptCore host that runs the same `.plugin.js` files on device (source not published yet) |
+| [`kongtong9527/Lingshu-releases`](https://github.com/kongtong9527/Lingshu-releases) | iOS release page: unsigned IPAs for self-signing (host source not published yet) |
 
 Each repository is an independent snapshot with its own license; none of them contains content sources.
 
 ---
 
-Snapshot: `2026-10-20` · version `0.1.18`
+Snapshot: `2026-11-25` · version `0.1.398`
