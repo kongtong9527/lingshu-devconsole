@@ -498,14 +498,24 @@ describe('CardPreview 容器属性', () => {
     expect(root.style.alignItems).toBe('flex-start')
   })
 
-  it('$surface 映射预览主题表面色（卡片与页面分层）', () => {
+  it('$surface 映射预览雾玻璃表面', () => {
     const { container } = render(<CardPreview item={itemWith({
       type: 'stack', direction: 'column', alignItems: 'start', gap: 8,
       backgroundColor: '$surface',
       children: [{ type: 'text', text: '标题', maxLines: 1 }],
     } as never)} />)
     const root = container.firstElementChild?.firstElementChild as HTMLElement
-    expect(root.style.background).toBe('var(--pv-color-surface)')
+    expect(root.style.background).toBe('var(--pv-color-card-surface)')
+  })
+
+  it('{light,dark} 的 $surface 也解析成雾玻璃变量（不输出语义原串）', () => {
+    const { container } = render(<CardPreview item={itemWith({
+      type: 'stack', direction: 'column', alignItems: 'start', gap: 8,
+      backgroundColor: { light: '$surface', dark: '#000000' },
+      children: [{ type: 'text', text: '标题', maxLines: 1 }],
+    } as never)} />)
+    const root = container.firstElementChild?.firstElementChild as HTMLElement
+    expect(root.style.background).toBe('var(--pv-color-card-surface)')
   })
 
   it('无 length 的 spacer 弹性撑满（横向顶右），有 length 固定占位', () => {

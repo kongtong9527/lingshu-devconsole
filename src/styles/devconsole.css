@@ -847,6 +847,12 @@
     box-shadow var(--dc-duration-base) var(--dc-ease-out),
     border-color var(--dc-duration-base) var(--dc-ease-out);
 }
+/* 卡片 DSL 自带表面（`$surface` 雾玻璃）：行壳不再铺实底/描边，
+   否则玻璃叠在不透明行底上看不出透明；hover 描边保留作交互反馈。 */
+.pv-list-item--card {
+  background: transparent;
+  border-color: transparent;
+}
 .pv-list-item:hover {
   transform: translateY(-2px);
   box-shadow: var(--pv-shadow-card-hover);

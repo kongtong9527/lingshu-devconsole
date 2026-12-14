@@ -8,7 +8,7 @@
 - 未知 `type` 跳节点，根非法（`version != 1`/无 root）整卡回退。
 - 截断与 iOS 对齐：stack 子前 20、grid 图前 4、overlay 前 5、actionBar 前 4；文本 `maxLines` 缺省 2 行截断。
 - 数字格式化与 iOS 对齐：秒→`m:ss`、次数→万/K、时间戳→相对/日期（`formatText`）。
-- 语义色（`$…`）走 CSS 回退不硬解；固定色与 `{light,dark}` 取 light 预览。
+- 语义色（`$…`）走 CSS 回退不硬解；**例外 `$surface`** 映射 `--pv-color-card-surface`（雾玻璃，浅 0.77 / 深 0.14 alpha，与 iOS `DSColor.surfaceGlass` 同档），DSL 行壳 `.pv-list-item--card` 同步去掉实底/描边，玻璃才能透出预览视口背景；老行仍用实底 `.pv-list-item`。固定色与 `{light,dark}` 取 light 预览。
 - 图片经 `proxyUrl`（管线参数优先节点自带、缺省继承 `item.metadata`）。
 - 容器属性全 honor（与 iOS 对齐）：stack 的 `backgroundColor/padding（单/双/四元）/borderRadius（数字或 auto=12）/justifyContent（有值即撑满整行）`、`flex`（`${n} 1 0%`，子级按值配比）；text/image/grid/pill 的 `flex` 同理；image/grid 补 `minWidth: 0` 防横向溢出。
 - 明图直通（proxy，与站内解密器同语义）：`decrypt` 已配但响应体已有图片魔法头（jpeg/png/gif/webp）时跳过解密直接透传——混排中个别明图（如视频海报）不被误解密成乱码。

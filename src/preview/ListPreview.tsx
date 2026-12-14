@@ -104,11 +104,12 @@ export default function ListPreview() {
         </div>
       )}
       <div className="pv-list">
+        {/* DSL 卡自带 `$surface` 雾玻璃表面，行壳不再铺实底；老行保持实底。 */}
         {items.map((item: ListItem) => (
           <button
             key={item.id}
             type="button"
-            className="pv-list-item"
+            className={shouldFallbackCard(item) ? 'pv-list-item' : 'pv-list-item pv-list-item--card'}
             onClick={() => runWith(jumpFor(item))}
             aria-label={`查看 ${item.title}`}
           >

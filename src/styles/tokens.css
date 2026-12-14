@@ -168,6 +168,8 @@
 .dc-preview-viewport {
   --pv-color-bg: #0f172a;
   --pv-color-surface: #1e293b;
+  /* 卡片 DSL `$surface`：iOS  雾玻璃的预览近似（深色总 alpha 0.14）。 */
+  --pv-color-card-surface: rgba(255, 255, 255, 0.14);
   --pv-color-surface-alt: #334155;
   --pv-color-text-primary: #f1f5f9;
   --pv-color-text-secondary: #94a3b8;
@@ -323,6 +325,8 @@ body {
   .dc-preview-viewport {
     --pv-color-bg: #f8fafc;
     --pv-color-surface: #ffffff;
+    /* 卡片 DSL `$surface`：浅色雾玻璃预览近似（总 alpha 0.77）。 */
+    --pv-color-card-surface: rgba(255, 255, 255, 0.77);
     --pv-color-surface-alt: #f1f5f9;
     --pv-color-text-primary: #0f172a;
     --pv-color-text-secondary: #475569;

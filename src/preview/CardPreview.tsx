@@ -54,14 +54,17 @@ export function formatText(t: CardText | undefined): string {
 export function colorOf(c: unknown): string | undefined {
   if (!c) return undefined
   if (typeof c === 'string') {
-    // 卡片底色映射预览主题表面色（两端 $surface 都是“页面之上的分层”，iOS 走 DSColor.surface）；
+    // 卡片底色映射雾玻璃（iOS 是 DSColor.surfaceGlass，预览用半透明 token 近似；
+    // 卡片行壳在 ListPreview 里同步去掉实底，否则玻璃叠在不透明底上看不出透明）。
     // 其余语义色走 CSS 变量回退（继承周围预览主题文字色）。
-    if (c === '$surface') return 'var(--pv-color-surface)'
+    if (c === '$surface') return 'var(--pv-color-card-surface)'
     if (c.startsWith('$')) return undefined
     return c
   }
   const o = c as { light?: string; dark?: string }
-  return o.light
+  // 预览取浅色一档；递归解析，`{light:'$surface',...}` 才能拿到雾玻璃变量
+  // （直接返回原串会输出非法 CSS，整条声明被浏览器丢弃）。
+  return colorOf(o.light)
 }
 
 /** 徽标底合成（含插件透明度旋钮）：底色 × opacity（缺省 1），只淡底（color-mix 乘 alpha），图标/文字不动 */

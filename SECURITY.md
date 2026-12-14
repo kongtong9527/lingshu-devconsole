@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-This repository is published as periodic snapshots. Only the **current snapshot** (`0.1.398`, dated
-`2026-11-25`) is supported; earlier snapshots are not patched. Please reproduce a report against a fresh
+This repository is published as periodic snapshots. Only the **current snapshot** (`0.1.506`, dated
+`2026-12-14`) is supported; earlier snapshots are not patched. Please reproduce a report against a fresh
 checkout of the current snapshot before sending it.
 
 ## Threat model: the sandbox is not a security boundary

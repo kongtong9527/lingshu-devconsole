@@ -185,4 +185,4 @@ Each repository is an independent snapshot with its own license; none of them co
 
 ---
 
-Snapshot: `2026-11-25` · version `0.1.398`
+Snapshot: `2026-12-14` · version `0.1.506`
