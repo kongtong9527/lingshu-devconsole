@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-This repository is published as periodic snapshots. Only the **current snapshot** (`0.1.572`, dated
+This repository is published as periodic snapshots. Only the **current snapshot** (`0.1.576`, dated
 `2026-12-24`) is supported; earlier snapshots are not patched. Please reproduce a report against a fresh
 checkout of the current snapshot before sending it.
 
